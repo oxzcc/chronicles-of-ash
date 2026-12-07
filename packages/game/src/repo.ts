@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { campaigns, characters, turns, users, type Db } from "@ash/db";
-import type { Campaign, Character, TurnEffect } from "@ash/engine";
+import type { Campaign, CaseState, Character, TurnEffect } from "@ash/engine";
 import type { Tier } from "@ash/llm";
 import { DEFAULT_WORLD } from "@ash/worlds";
 import { HISTORY_WINDOW } from "./history";
@@ -97,17 +97,44 @@ export class ConflictError extends GameError {
   }
 }
 
+/** Записывает результат броска перед SSE, пока сам ход ещё ожидает рассказчика. */
+export async function reserveCaseRoll(
+  db: Db,
+  campaign: Pick<LoadedCampaign, "id" | "turnNo">,
+  previousCheck: string | null,
+  result: NonNullable<CaseState["rolledCheck"]>,
+): Promise<void> {
+  const [saved] = await db.update(campaigns)
+    .set({ state: sql`jsonb_set(${campaigns.state}, '{case,rolledCheck}', ${JSON.stringify(result)}::jsonb)` })
+    .where(and(
+      eq(campaigns.id, campaign.id),
+      eq(campaigns.turnNo, campaign.turnNo),
+      sql`coalesce(${campaigns.state} #>> '{case,pendingCheck,id}', '') = ${previousCheck ?? ""}`,
+      sql`${campaigns.state} #>> '{case,rolledCheck,key}' is null`,
+    ))
+    .returning({ id: campaigns.id });
+  if (!saved) throw new ConflictError();
+}
+
 /**
  * Сохраняет ход атомарно. Оптимистичная блокировка: если за время хода кто-то уже
  * сохранил другой ход (turn_no сдвинулся), ничего не пишем и бросаем ConflictError.
  */
-export async function saveTurn(db: Db, c: { id: string; characterId: string; turnNo: number }, state: GameState, records: TurnRecord[]): Promise<number> {
+export async function saveTurn(
+  db: Db, c: { id: string; characterId: string; turnNo: number }, state: GameState, records: TurnRecord[],
+  previousCheck?: string | null, expectedRoll?: string | null,
+): Promise<number> {
   return db.transaction(async (tx) => {
     const next = c.turnNo + records.length;
     const updated = await tx
       .update(campaigns)
       .set({ state: state.campaign as Campaign, turnNo: next, title: state.campaign.questTitle })
-      .where(and(eq(campaigns.id, c.id), eq(campaigns.turnNo, c.turnNo)))
+      .where(and(
+        eq(campaigns.id, c.id),
+        eq(campaigns.turnNo, c.turnNo),
+        previousCheck !== undefined ? sql`coalesce(${campaigns.state} #>> '{case,pendingCheck,id}', '') = ${previousCheck ?? ""}` : undefined,
+        expectedRoll !== undefined ? sql`coalesce(${campaigns.state} #>> '{case,rolledCheck,key}', '') = ${expectedRoll ?? ""}` : undefined,
+      ))
       .returning({ id: campaigns.id });
     if (!updated.length) throw new ConflictError();
     await tx.update(characters).set({ sheet: state.character as Character, name: state.character.name }).where(eq(characters.id, c.characterId));

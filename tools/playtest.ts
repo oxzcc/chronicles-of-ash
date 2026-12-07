@@ -62,6 +62,7 @@ else {
 function nextInput(s: Save): TurnInput {
   const w = s.state.campaign;
   const c = s.state.character;
+  if (w.case?.pendingCheck) return { kind: "confirmCheck", id: w.case.pendingCheck.id };
   if (s.records.length === 0) return { kind: "start" };
   if (w.combat) return { kind: "combat", move: c.hp < c.hpMax / 3 && c.items.some((i) => isHealing(worldOf(c).rules, i)) ? "potion" : c.abilityUses > 0 ? "ability" : "attack" };
   const n = s.playerTurns;
@@ -84,6 +85,7 @@ function transcript(s: Save): string {
   const lines = [`# Плейтест: ${w.questTitle}`, "", `Тариф: ${tier}. ${w.hook}`, ""];
   for (const [i, r] of s.records.entries()) {
     lines.push(`## ${i + 1}. ${r.kind === "action" || r.kind === "choice" ? `> ${r.action}` : `[${r.action}]`}`);
+    if (r.kind === "checkOffer") lines.push("- Мастер предложил проверку; следующий ход подтверждает бросок.");
     for (const roll of r.rolls) lines.push(`- 🎲 ${roll.summary}`);
     for (const b of r.beats?.length ? r.beats : [{ speaker: null, text: r.narration }]) lines.push("", b.speaker ? `**${b.speaker}:** «${b.text}»` : b.text);
     if (r.suggestions.length) lines.push("", `_Варианты: ${r.suggestions.map((x) => (x.check ? `[${x.check.skill} ${x.check.dc}] ${x.text}` : x.text)).join(" · ")}_`);
@@ -120,7 +122,7 @@ while (save.playerTurns < target) {
   try {
     const r = await playTurn({ router, tier, worldBible, rng: secureRng }, save.state, save.records, input);
     save.records.push(...r.records);
-    if (input.kind !== "combat") save.playerTurns++;
+    if (input.kind !== "combat" && !r.state.campaign.case?.pendingCheck) save.playerTurns++;
     const main = r.records.find((x) => x.model !== "engine");
     console.log(`${save.playerTurns}/${target} ${input.kind}${"text" in input && input.text ? `: ${input.text.slice(0, 50)}` : ""}${"index" in input ? ` #${input.index}` : ""} — ${Date.now() - t0} мс${main?.degraded ? " ⚠ JSON" : ""}${r.records.some((x) => x.kind === "combat") ? " ⚔" : ""}`);
   } catch (e) {

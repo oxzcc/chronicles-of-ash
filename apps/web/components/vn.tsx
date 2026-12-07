@@ -98,9 +98,9 @@ export function ArkhamTextFrame({ speaker, role, children, onAdvance, hint, hero
   emotion?: string | null;
 }) {
   const keyboardAdvance = (e: KeyboardEvent) => {
-    if (!onAdvance || (e.key !== "Enter" && e.key !== " ")) return;
+    if (!onAdvance || e.defaultPrevented || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
-    onAdvance();
+    if (!e.repeat) onAdvance();
   };
   return (
     <article

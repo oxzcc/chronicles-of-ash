@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import {
   applyCaseChanges, applyChanges, applyNpcNotes, breakDown, caseSolved, checkTwist, effect, emptyApplied, presentClue, CASE_HUB_ID, CASE_LIMITS, closeCase, combatSummary, isUnhinged, deductionCandidates, ensureCaseHub, knockOut, leaveCase, locationById, lookup, markDeduction,
   playerMove, sameName, skillCheck, startCombat, storyMove, travel, travelCase,
-  type CombatEvent, type CombatOutcome, type TurnEffect, type Verdict,
+  type CaseCheck, type CheckRequest, type CombatEvent, type CombatOutcome, type TurnEffect, type Verdict,
 } from "@ash/engine";
 import {
-  addUsage, beatsText, caseActions, deducePrompt, emptyUsage, gradePrompt, parseDeduction, parseVerdicts, roughVerdict, runNarratorTurn, systemActions,
+  addUsage, beatsText, caseActions, deducePrompt, emptyUsage, gradePrompt, parseCaseCheck, parseDeduction, parseVerdicts, roughVerdict, runNarratorTurn, systemActions,
   type Beat, type GmResponse, type HistoryEntry, type Usage,
 } from "@ash/llm";
 import { worldOf } from "@ash/worlds";
@@ -12,6 +13,7 @@ import { GameError, type GameState, type TurnDeps, type TurnInput, type TurnOutc
 import { toHistory, type Recordish } from "./history";
 import { previewMarks, proposedFromFinds, resolveMarks, tagLast } from "./marks";
 import { normalizeEmotions } from "./emotions";
+import { caseCheckAllowed, rememberCaseCheck } from "./case-checks";
 
 export const MAX_ACTION_LENGTH = 500;
 export const MAX_ANSWER_LENGTH = 400;
@@ -28,11 +30,21 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   const world = worldOf(c);
   const R = world.rules;
   const combatEnabled = world.features.combat !== false;
+  const arkham = world.id === "arkham";
   const records: TurnRecord[] = [];
   if (w.case?.result) throw new GameError("Дело уже закрыто. Вернись на главный экран.");
   // Старые сохранения мира без боя не должны остаться запертыми в удалённом режиме.
   if (!combatEnabled) w.combat = null;
   if (w.case) ensureCaseHub(w);
+  const pendingCheck = w.case?.pendingCheck;
+  if ((input.kind === "confirmCheck" || input.kind === "cancelCheck") && pendingCheck?.id !== input.id) {
+    throw new GameError("Эта проверка уже неактуальна.", 409);
+  }
+  if (w.case && pendingCheck) delete w.case.pendingCheck;
+  const rollCheck = (request: CheckRequest) => {
+    const roll = () => skillCheck(R, c, request, deps.rng);
+    return arkham && deps.commitCaseRoll ? deps.commitCaseRoll(roll) : roll();
+  };
   const history = (): HistoryEntry[] => toHistory([...prior, ...records]);
   /** В деле житель другого адреса не может оказаться на сцене без кодового перехода; на улице-хабе NPC нет. */
   const speakerAllowed = (name: string) => {
@@ -61,8 +73,16 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   };
 
   /** Ход рассказчика: промпт, проверки, применение изменений, бой, если модель его объявила. */
-  const narrate = async (kind: TurnRecord["kind"], label: string, action: string, opts: { keepHp?: boolean; keepSanity?: boolean; preRolls?: TurnRecord["rolls"]; extraUsage?: Usage; allowMove?: boolean } = {}) => {
+  const narrate = async (kind: TurnRecord["kind"], label: string, action: string, opts: { keepHp?: boolean; keepSanity?: boolean; preRolls?: TurnRecord["rolls"]; extraUsage?: Usage; allowMove?: boolean; caseCheck?: CaseCheck; offerCheck?: boolean } = {}) => {
     const { provider, model } = deps.router.route("narrator", deps.tier);
+    // Готовые действия в Аркхэме используют только проверку, показанную игроку заранее.
+    const resolveWithoutRoll = arkham && !opts.preRolls?.length && !opts.offerCheck;
+    if (resolveWithoutRoll) action += "\n[Без проверки] Опиши последствия действия без броска. Не выдумывай результат проверки.";
+
+    const rolled = opts.preRolls?.[0];
+    if (opts.caseCheck && rolled && !rolled.success) {
+      action += `\n[Последствие провала] ${opts.caseCheck.failure} Продолжи расследование из этой ситуации и дай новый факт или возможность. Само указанное осложнение игра добавит отдельной репликой; если герой ищет доступную ключевую улику, дай её несмотря на провал.`;
+    }
     const r = await runNarratorTurn({
       provider, model, world, worldBible: deps.worldBible, rng: deps.rng, signal: deps.signal,
       scene: { character: c, campaign: w, history: history(), action },
@@ -72,12 +92,34 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       onSpeaker: (speaker) => {
         if (speakerAllowed(speaker.name)) deps.onSpeaker?.(speaker);
       },
-      allowChecks: !opts.preRolls?.length,
+      allowChecks: !opts.preRolls?.length && !resolveWithoutRoll,
+      offerCheck: opts.offerCheck && w.case ? (args) => {
+        const check = parseCaseCheck(args, R);
+        if (!check) return "Опиши исход без броска. Для проверки нужны ощутимая ставка и разные последствия.";
+        if (!caseCheckAllowed(w, c, check, label)) return "Это препятствие уже разрешено этим подходом. Продолжи из известного исхода без повторного броска.";
+        w.case!.pendingCheck = { id: randomUUID(), text: label, check };
+        return null;
+      } : undefined,
     });
     const resp = r.response;
+    if (r.offeredCheck) {
+      // Техническая запись сохраняет расход модели; сцена ещё не разыграна.
+      records.push({
+        kind: "checkOffer", action: label, narration: "", beats: [], speaker: null, line: "", suggestions: [],
+        response: null, applied: null, rolls: [], combatEvents: [], model: r.model, promptVersion: r.promptVersion,
+        usage: r.usage, degraded: false,
+      });
+      return { resp, applied: emptyApplied(), offered: true };
+    }
     // Промпт — не граница безопасности: даже ошибочный combat от модели не включает режим мира.
     if (!combatEnabled) resp.combat = null;
     resp.beats = withEmotions(resp.beats);
+    if (opts.caseCheck && rolled && !rolled.success) {
+      const failure = opts.caseCheck.failure;
+      if (r.degraded) resp.beats = [{ speaker: null, text: failure }];
+      else if (!resp.narration.includes(failure)) resp.beats.unshift({ speaker: null, text: failure });
+      resp.narration = beatsText(resp.beats);
+    }
     confineCaseResponse(resp);
     const applied = applyChanges(R, c, w, {
       ...resp.changes,
@@ -90,7 +132,11 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     if (w.case) {
       // Улики и адреса, помеченные в тексте, — первыми: это то, что игрок уже видел подсвеченным.
       const fromFinds = proposedFromFinds(w, resp.beats);
-      const found = applyCaseChanges(w, { clues: [...new Set([...fromFinds.clues, ...resp.clues])], reveal: [...new Set([...fromFinds.reveal, ...resp.reveal])] });
+      const discovery = w.case.clues.find((clue) => clue.id === opts.caseCheck?.discovery && clue.key && clue.at === w.current && !clue.requires);
+      const found = applyCaseChanges(w, {
+        clues: [...new Set([...(discovery ? [discovery.id] : []), ...fromFinds.clues, ...resp.clues])],
+        reveal: [...new Set([...fromFinds.reveal, ...resp.reveal])],
+      });
       applied.notes.push(...found.notes);
       applied.effects.push(...found.effects);
       // Поворот дела наступает сам, когда найдена половина ключевых улик: мастер увидит его в следующей сцене.
@@ -118,12 +164,14 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     applied.rejected.push(...people.rejected);
     // Подсветка находок в тексте — только принятых движком; «предъявить» — только найденную улику.
     resp.beats = resolveMarks(resp.beats, applied.effects);
-    resp.suggestions = resp.suggestions.map((s) => {
-      if (!s.present) return s;
-      const clue = w.case?.clues.find((x) => x.id === s.present && x.found && !x.requires);
-      if (clue) return s;
-      const { present: _drop, ...rest } = s;
-      return rest;
+    let checkShown = false;
+    resp.suggestions = resp.suggestions.map(({ present, check, ...s }) => {
+      const canPresent = present && w.case?.clues.some((clue) => clue.id === present && clue.found && !clue.requires);
+      if (!arkham) return { ...s, ...(check ? { check } : {}), ...(canPresent ? { present } : {}) };
+      if (canPresent) return { ...s, present };
+      if (checkShown || !check?.caseCheck || !caseCheckAllowed(w, c, check.caseCheck, s.text)) return s;
+      checkShown = true;
+      return { ...s, check };
     });
     w.npc = resp.speaker;
     w.turn++;
@@ -240,7 +288,8 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       if (combatEnabled && w.combat) throw new GameError("Идёт бой — выбери действие в бою.");
       const text = input.text.trim().slice(0, MAX_ACTION_LENGTH);
       if (!text) throw new GameError("Напиши, что делает герой.");
-      const { resp } = await narrate("action", text, text, { allowMove: true });
+      const { resp, offered } = await narrate("action", text, text, { allowMove: true, offerCheck: arkham && !!w.case && w.current !== CASE_HUB_ID });
+      if (offered) break;
       await maybeStartCombat(resp);
       await checkDowned();
       await checkBroken();
@@ -254,18 +303,33 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       if (!pick) throw new GameError("Этот вариант уже неактуален.");
       let action = pick.text;
       const preRolls: TurnRecord["rolls"] = [];
-      if (pick.check) {
-        const roll = skillCheck(R, c, { skill: pick.check.skill, dc: pick.check.dc }, deps.rng);
+      const check = pick.check?.caseCheck;
+      if (pick.check && (!arkham || (check && !pick.present && caseCheckAllowed(w, c, check, pick.text)))) {
+        const roll = await rollCheck({ skill: pick.check.skill, dc: pick.check.dc, edge: arkham ? check?.edge : undefined });
+        if (arkham && check) rememberCaseCheck(w, c, check, pick.text, roll);
         deps.emit?.({ type: "roll", roll });
         preRolls.push(roll);
         action = systemActions.checked(pick.text, roll.summary);
       }
-      const { resp } = await narrate("choice", pick.text, action, { preRolls, allowMove: true });
+      const { resp } = await narrate("choice", pick.text, action, { preRolls, allowMove: true, caseCheck: preRolls.length ? check : undefined });
       await maybeStartCombat(resp);
       await checkDowned();
       await checkBroken();
       break;
     }
+    case "confirmCheck": {
+      const { text, check } = pendingCheck!;
+      if (!caseCheckAllowed(w, c, check, text)) throw new GameError("Эта проверка уже неактуальна.", 409);
+      const roll = await rollCheck(check);
+      rememberCaseCheck(w, c, check, text, roll);
+      deps.emit?.({ type: "roll", roll });
+      await narrate("action", text, systemActions.checked(text, roll.summary), { preRolls: [roll], caseCheck: check });
+      await checkDowned();
+      await checkBroken();
+      break;
+    }
+    case "cancelCheck":
+      break;
     case "leave": {
       needCase();
       let t;

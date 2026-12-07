@@ -17,7 +17,7 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
         if (c.state.campaign.case.result) throw new GameError("Дело уже закрыто.");
         const result = await prepareCaseClosing(db, c.id, c.characterId, worldOf(c.state.character), c.state.campaign);
         // ensureBackground мог записать imageId в кабинет; сохраняем без нового хода и с той же optimistic lock.
-        await saveTurn(db, c, c.state, []);
+        await saveTurn(db, c, c.state, [], c.state.campaign.case.pendingCheck?.id ?? null, c.state.campaign.case.rolledCheck?.key ?? null);
         return result;
       }),
     );

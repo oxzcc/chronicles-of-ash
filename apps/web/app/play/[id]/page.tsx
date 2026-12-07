@@ -3,8 +3,9 @@
 import { CaseRoll } from "@/components/arkham-check";
 import Link from "next/link";
 import { use, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { CASE_HUB_ID, emotionAt, heroMood, locationById, locationTypeName, matchName, type CheckResult, type CombatEvent, type CombatMove, type CombatState, type LocationType } from "@ash/engine";
+import { CASE_HUB_ID, emotionAt, heroMood, locationById, locationTypeName, matchName, type CheckResult, type CombatEvent, type CombatState, type LocationType } from "@ash/engine";
 import { worldOf } from "@ash/worlds";
+import type { TurnInput as Input } from "@ash/game";
 import { api, sleep, streamTurn, type Beat, type CampaignView, type SceneView, type Suggestion, type TurnEffect, type TurnStreamEvent, type TurnView } from "@/lib/client";
 import { CheckDialog, CombatPanel, Dice, diceFromCheck, diceFromCombat, Entry, Quest, Sheet, Suggestions, WorldMap, type DiceView } from "@/components/game";
 import { ArkhamTextFrame, BeatText, beatsOf, Bust, Drawer, heroBeat, Icon, Pips, playerKinds, TextFrame, type Mark, type Shown } from "@/components/vn";
@@ -12,19 +13,6 @@ import { CaseFinale, CloseCase, CloseCaseConfirm, Directory, Newspaper, People, 
 import { ArkhamDossier, type DossierTab } from "@/components/arkham-dossier";
 import { OfficeLight } from "@/components/novel-art";
 import { Profile, SceneTools } from "@/components/novel";
-
-type Input =
-  | { kind: "start" }
-  | { kind: "action"; text: string }
-  | { kind: "choice"; index: number }
-  | { kind: "travel"; to: string }
-  | { kind: "leave" }
-  | { kind: "rest" }
-  | { kind: "combat"; move: CombatMove; target?: number }
-  | { kind: "lookup"; query: string }
-  | { kind: "reconstruct"; text: string }
-  | { kind: "close"; answers: Record<string, string> }
-  | { kind: "present"; clue: string; text?: string };
 
 interface Live {
   label: string;
@@ -40,8 +28,8 @@ type Panel = null | "history" | "quest" | "map" | "hero" | "paper" | "directory"
 type Closing = null | "confirm" | "answers" | "resolution";
 
 /**
- * Вход в локацию: заставка с названием → голос рассказчика → через NPC_DELAY_MS появляется NPC.
- * title — только заставка и фон; story — реплики рассказчика, NPC ещё не на сцене; open — всё как обычно.
+ * Вход в локацию: заставка с названием, затем реплики.
+ * В фэнтези отдельная пауза между рассказчиком и появлением NPC.
  */
 interface Enter {
   to: string;
@@ -89,6 +77,19 @@ function StageBust({ name, sceneLocation, beats, index, stage, dim = false }: {
 /** Противник на сцене: выбранная цель, если жива, иначе первый живой. */
 const foeOf = (cb: CombatState) => cb.enemies.find((e) => e.id === cb.target && e.hp > 0) ?? cb.enemies.find((e) => e.hp > 0) ?? cb.enemies[0];
 
+const isArrival = (kind: string) => kind === "start" || kind === "travel" || kind === "leave";
+
+function lastVisitedSpeaker(turns: TurnView[], beforeTurn?: number): string | null {
+  for (let index = turns.length - 1; index >= 0; index--) {
+    const turn = turns[index]!;
+    if (beforeTurn !== undefined && turn.turnNo >= beforeTurn) continue;
+    const speaker = turn.beats.findLast((line) => line.speaker)?.speaker;
+    if (speaker) return speaker;
+    if (isArrival(turn.kind)) break;
+  }
+  return null;
+}
+
 export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [view, setView] = useState<CampaignView | null>(null);
@@ -100,6 +101,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const [dice, setDice] = useState<DiceView | null>(null);
   const [resolved, setResolved] = useState<CheckResult | null>(null);
   const finishCheck = useRef<() => void>(() => {});
+  const sending = useRef(false);
+  const [retryCheck, setRetryCheck] = useState(0);
+  const pendingCheck = view?.campaign.case?.pendingCheck;
   const [asking, setAsking] = useState<{ index: number; s: Suggestion & { check: { skill: string; dc: number } } } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [checks, setChecks] = useState<Record<string,boolean>>({});
@@ -166,8 +170,8 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
 
   const waitingLabel = useCallback(
     (kind: Input["kind"]) => {
-      const npc = view?.campaign.npc?.name;
-      if (kind === "action" || kind === "choice") return npc ? `${npc} отвечает` : "Мир откликается";
+      const npc = view?.campaign.case ? null : view?.campaign.npc?.name;
+      if (kind === "action" || kind === "choice" || kind === "confirmCheck") return npc ? `${npc} отвечает` : "Мир откликается";
       if (kind === "travel") return "Дорога ведёт дальше";
       if (kind === "leave") return "Выход на улицу";
       if (kind === "rest") return "Привал";
@@ -177,23 +181,25 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       if (kind === "close") return "Дело закрывается";
       return "Пыль оседает";
     },
-    [view?.campaign.npc?.name],
+    [view?.campaign.case, view?.campaign.npc?.name],
   );
 
   const send = useCallback(
     async (input: Input, label: string) => {
-      if (live) return false;
+      if (live || sending.current) return false;
+      sending.current = true;
       let succeeded = false;
       setError("");
       setPanel(null);
-      const manualCheck = !!view?.campaign.case && input.kind === "choice" && !!asking;
-      if (!manualCheck) { setReadThrough(0); setCursor(0); }
+      const manualCheck = input.kind === "confirmCheck" || (!!view?.campaign.case && input.kind === "choice" && !!asking);
+      const cancelsCheck = input.kind === "cancelCheck";
+      if (!manualCheck && !cancelsCheck) { setReadThrough(0); setCursor(0); }
       // Начало и переход: заставка сразу, ещё до ответа сервера.
       const dest = input.kind === "travel" ? input.to : input.kind === "leave" ? CASE_HUB_ID : input.kind === "start" ? view?.campaign.current : undefined;
       const loc = dest && view ? locationById(view.campaign, dest) : undefined;
       setEnter(loc ? { to: loc.id, name: loc.name, type: loc.type, phase: "title", imageId: null } : null);
-      const begin = () => setLive({ label, kind: input.kind, beats: [], waiting: waitingLabel(input.kind), rolls: [], combatEvents: [] });
-      if (!manualCheck) begin();
+      const begin = () => setLive({ label, kind: input.kind === "confirmCheck" ? "action" : input.kind, beats: [], waiting: waitingLabel(input.kind), rolls: [], combatEvents: [] });
+      if (!manualCheck && !cancelsCheck) begin();
       const pending: TurnStreamEvent[] = [];
       const apply: Parameters<typeof streamTurn>[2] = (e) => {
         if (e.type === "beats") setLive((l) => l && { ...l, beats: e.beats });
@@ -214,7 +220,8 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         } else if (e.type === "done") {
           succeeded = true;
           setLive((l) => l && { ...l, done: true });
-          setBatch(e.turns);
+          if (e.turns.length) setBatch(e.turns);
+          else { setReadThrough(readThrough); setCursor(cursor); }
           setView((v) => v && { ...v, turnNo: e.turnNo, character: e.character, campaign: e.campaign, turns: [...v.turns, ...e.turns], costUsd: v.costUsd + e.costUsd, scene: e.scene });
           if (input.kind === "action") setText("");
         } else if (e.type === "error") {
@@ -232,7 +239,8 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         begin();
         pending.splice(0).forEach(apply);
       };
-      await streamTurn(`/api/campaigns/${id}/turn`, input, (e) => {
+      const request = input.kind === "choice" ? { ...input, turnNo: view?.turnNo } : input;
+      await streamTurn(`/api/campaigns/${id}/turn`, request, (e) => {
         if (holding) pending.push(e);
         else apply(e);
         if (view?.campaign.case && e.type === "roll") {
@@ -252,9 +260,15 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       await diceQueue.current;
       resume();
       setLive(null);
+      sending.current = false;
+      if (!succeeded && manualCheck) {
+        setReadThrough(readThrough);
+        setCursor(cursor);
+        setRetryCheck((n) => n + 1);
+      }
       return succeeded;
     },
-    [id, live, view, waitingLabel, asking],
+    [id, live, view, waitingLabel, asking, readThrough, cursor],
   );
 
   const beginClosing = async () => {
@@ -307,8 +321,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
     return batch.flatMap((t) => beatsOf(t, isCase ? undefined : heroName, combatEnabled));
   }, [live, batch, heroName, combatEnabled, isCase]);
   const firstSpeaker = all.findIndex((b) => b.speaker && !b.hero);
-  // При входе в локацию: во время заставки реплик нет, потом — только рассказчик, пока NPC не вышел.
-  const gate = !enter || enter.phase === "open" ? all.length : enter.phase === "title" ? 0 : firstSpeaker < 0 ? all.length : firstSpeaker;
+  const titleShowing = enter?.phase === "title";
+  const fantasyIntroduction = !isCase && enter?.phase === "story" && firstSpeaker >= 0;
+  const gate = titleShowing ? 0 : fantasyIntroduction ? firstSpeaker : all.length;
   const beats = useMemo(() => all.slice(0, gate), [all, gate]);
   const atEnd = cursor >= beats.length - 1;
   const streaming = !!live && !live.done;
@@ -324,9 +339,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   // Заставка → рассказчик.
   useEffect(() => {
     if (enter?.phase !== "title") return;
-    const t = setTimeout(() => setEnter((x) => x && { ...x, phase: "story" }), ARRIVAL_MS);
+    const t = setTimeout(() => setEnter((x) => x && { ...x, phase: isCase ? "open" : "story" }), ARRIVAL_MS);
     return () => clearTimeout(t);
-  }, [enter?.phase]);
+  }, [enter?.phase, isCase]);
 
   // Рассказчик → NPC: через NPC_DELAY_MS после первой реплики; сразу, если рассказчик молчит или NPC в ходе нет.
   const storyShown = enter?.phase === "story" && all.length > 0;
@@ -338,34 +353,35 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
     return () => clearTimeout(t);
   }, [storyShown, npcFirst, noNpc]);
 
-  // NPC вышел: если игрок дочитал рассказчика — сразу его реплика. Ход сохранён — вход окончен.
+  // В фэнтези вступительная пауза заканчивается репликой NPC. В Аркхэме листает игрок.
   const firstSpeakerRef = useRef(firstSpeaker);
   firstSpeakerRef.current = firstSpeaker;
   useEffect(() => {
     if (enter?.phase !== "open") return;
     const f = firstSpeakerRef.current;
-    if (f > 0) setCursor((c) => (c === f - 1 ? f : c));
+    if (!isCase && f > 0) setCursor((c) => (c === f - 1 ? f : c));
     if (!live) setEnter(null);
-  }, [enter?.phase, live]);
+  }, [enter?.phase, live, isCase]);
 
   const advance = useCallback(() => {
-    setCursor((c) => (c < beats.length - 1 ? c + 1 : c));
-  }, [beats.length]);
+    if (cursor + 1 < beats.length) setCursor(cursor + 1);
+  }, [cursor, beats.length]);
 
   // Пробел и Enter листают реплики (кроме полей ввода и открытых панелей).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      const t = e.target as HTMLElement;
-      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.classList.contains("vn-mark") || panel || asking) return;
+      const target = e.target;
+      if (target instanceof HTMLElement && target.closest("input, textarea, button, a, [contenteditable], .vn-mark")) return;
+      if (panel || asking || pendingCheck || resolved || closing === "answers" || closing === "confirm") return;
       if (e.key === " " || e.key === "Enter") {
         e.preventDefault();
-        advance();
+        if (!e.repeat) advance();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [advance, panel, asking]);
+  }, [advance, panel, asking, pendingCheck, resolved, closing]);
 
   // Пока картинки сцены рисуются — опрашиваем сервер.
   const scene: SceneView | undefined = view?.scene;
@@ -423,8 +439,18 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const heroFace = heroOver ?? portrait;
   // На сцене — тот, кто говорит; когда звучит голос рассказчика — последний собеседник, приглушённо.
   // При входе в локацию прежний собеседник остался позади: до выхода NPC сцена пуста, потом — тот, кто заговорит.
-  const nextNpc = all.find((b) => b.speaker)?.speaker ?? null;
-  const onStage = closureActive ? speakerName : enter ? (enter.phase === "open" ? (speakerName ?? nextNpc) : null) : (speakerName ?? (combat ? null : (w.npc?.name ?? null)));
+  let onStage = speakerName;
+  if (!closureActive && !combat) {
+    if (w.case) {
+      // Реплики из полученного пакета ещё могут быть не прочитаны. Видимость NPC
+      // определяется текущим кадром и уже пройденными репликами этого визита.
+      const arrival = !!enter || (streaming ? isArrival(live.kind) : batch.some((turn) => isArrival(turn.kind)));
+      const visibleSpeaker = [...beats.slice(0, cursor + 1)].reverse().find((line) => line.speaker && !line.hero)?.speaker;
+      onStage ??= visibleSpeaker ?? (arrival ? null : lastVisitedSpeaker(view.turns, streaming ? undefined : batch[0]?.turnNo));
+    } else if (!enter || enter.phase === "open") {
+      onStage ??= enter ? (all.find((line) => line.speaker && !line.hero)?.speaker ?? null) : (w.npc?.name ?? null);
+    }
+  }
   const stage = npcView(scene, onStage);
   // До первой реплики развязки остаётся задумчивый герой; затем на сцене только говорящие NPC.
   const mentor = Object.values(scene?.npcs ?? {}).find(n => /Уэйкфилд/i.test(n.name));
@@ -736,10 +762,16 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
 
       {closing === "confirm" && <CloseCaseConfirm busy={preparingClose} onConfirm={beginClosing} onCancel={() => { setClosing(null); setPanel("quest"); }} />}
 
-      {w.case && (asking || resolved) && (
-        <CaseRoll character={c} choice={asking?.s} roll={resolved}
-          cancel={() => setAsking(null)}
-          submit={() => { if (asking) void send({kind:"choice",index:asking.index},asking.s.text); }}
+      {w.case && (asking || pendingCheck || resolved) && (
+        <CaseRoll key={retryCheck} character={c} choice={asking?.s ?? pendingCheck} roll={resolved}
+          cancel={() => {
+            if (asking) setAsking(null);
+            else if (pendingCheck) void send({ kind: "cancelCheck", id: pendingCheck.id }, pendingCheck.text);
+          }}
+          submit={() => {
+            if (asking) void send({ kind: "choice", index: asking.index }, asking.s.text);
+            else if (pendingCheck) void send({ kind: "confirmCheck", id: pendingCheck.id }, pendingCheck.text);
+          }}
           finish={() => finishCheck.current()} />
       )}
       {!w.case && asking && (

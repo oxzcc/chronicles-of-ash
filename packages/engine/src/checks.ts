@@ -12,6 +12,44 @@ export interface CheckRequest {
   edge?: Edge;
 }
 
+export const CASE_CHECK_APPROACHES = ["talk", "stealth", "force", "investigate", "technical", "endure"] as const;
+
+export interface CaseCheck {
+  kind: "risk" | "sanity";
+  skill: string;
+  dc: number;
+  edge: Edge;
+  /** Препятствие, общее для всех шагов одного плана. */
+  obstacle: string;
+  approach: (typeof CASE_CHECK_APPROACHES)[number];
+  stake: string;
+  failure: string;
+  /** Новая найденная улика, которую герой явно применяет. */
+  evidence?: string;
+  /** Конкретная помощь человека или новый предмет, который герой применяет. */
+  support?: string;
+  item?: string;
+  /** Ключевая улика, которую герой уже может найти этим действием. */
+  discovery?: string;
+}
+
+export interface CaseCheckAttempt {
+  location: string;
+  obstacle: string;
+  approach: CaseCheck["approach"];
+  action: string;
+  knownClues: string[];
+  trustedPeople: string[];
+  items: string[];
+  outcome: string;
+}
+
+export interface PendingCaseCheck {
+  id: string;
+  text: string;
+  check: CaseCheck;
+}
+
 export interface CheckResult {
   skill: string;
   stat: StatKey;

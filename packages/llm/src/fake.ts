@@ -63,8 +63,8 @@ const FAKE_SCENES = {
     enemy: { name: "Громила из Нижнего города", hp: 9, ac: 11, attack: 3, damage: "1d6+1" },
     suggestions: [
       { text: "Спрашиваю, кто нашёл тело" },
-      { text: "Убеждаю его показать протокол", skill: "Убеждение", dc: 13 },
-      { text: "Осматриваю следы у стены", skill: "Внимательность", dc: 12 },
+      { text: "Убеждаю его показать протокол", skill: "Убеждение", dc: 13, kind: "risk", obstacle: "доступ к протоколу", approach: "talk", stake: "Сержант может заподозрить, что ты ведёшь дело в обход полиции.", failure: "Сержант прячет протокол, но упоминает фамилию свидетеля." },
+      { text: "Осматриваю следы у стены" },
     ],
     bio: "Бывший полицейский из Бостона, ушедший со службы после дела, которое закрыли слишком быстро. В Аркхэм он приехал за ответом, который ему так и не дали.",
   },
@@ -112,19 +112,24 @@ export class FakeProvider implements LlmProvider {
         changes: { hp: 0, sanity: 0, gold: 0, addItems: [], removeItems: [] }, combat: null, questDone: [], questComplete: false, suggestions: [], clues: [], reveal: [],
       }));
     }
-    const wantsRoll = (this.opts.askRoll ?? true) && !!req.tools?.length && last?.role === "user" && !prompt.includes("[Проверка уже брошена игрой]");
+    const scene = req.messages.find((m) => m.role === "user")?.content ?? "";
+    const playerAction = /ХОД ИГРОКА: (.*)$/s.exec(scene)?.[1] ?? "";
+    const arkham = fake === FAKE_SCENES.arkham;
+    const wantsRoll = (this.opts.askRoll ?? true) && !!req.tools?.length && last?.role === "user" &&
+      !prompt.includes("[Проверка уже брошена игрой]") && (!arkham || /взлом|пробира|крадусь/i.test(playerAction));
     if (wantsRoll) {
       return {
         text: "",
-        toolCalls: [{ id: "fake_1", name: "roll_check", arguments: JSON.stringify({ skill: "Внимательность", dc: 13, reason: "осмотреться" }) }],
+        toolCalls: [{ id: "fake_1", name: "roll_check", arguments: JSON.stringify(arkham
+          ? { skill: "Скрытность", dc: 13, kind: "risk", obstacle: "доступ в закрытое помещение", approach: "stealth",
+            stake: "Шум может привлечь сторожа.", failure: "Сторож замечает шум и идёт проверять вход." }
+          : { skill: "Внимательность", dc: 13, reason: "осмотреться" }) }],
         usage: { ...emptyUsage(), inputTokens: 800, outputTokens: 30 },
         model: "fake",
         finishReason: "tool_calls",
       };
     }
     // «Нападаю» / «атакую» в ходе игрока — фейковая модель объявляет бой (для проверки интерфейса боя).
-    const scene = req.messages.find((m) => m.role === "user")?.content ?? "";
-    const playerAction = /ХОД ИГРОКА: (.*)$/s.exec(scene)?.[1] ?? "";
     const fight = /напада|атаку/i.test(playerAction);
     const rollNote = last?.role === "tool" ? ` Бросок: ${last.content}.` : "";
     const json = JSON.stringify({

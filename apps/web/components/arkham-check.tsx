@@ -81,7 +81,7 @@ const reducedMotion = () => document.documentElement.classList.contains("still")
 
 export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
   character:Character;
-  choice?:{text:string;check:{skill:string;dc:number}};
+  choice?:{text:string;check:{skill:string;dc:number;edge?: "none" | "advantage" | "disadvantage"}};
   roll:CheckResult|null;
   submit:()=>void;cancel:()=>void;finish:()=>void;
 }) {
@@ -185,18 +185,26 @@ export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
       <div className="roll-light" aria-hidden="true"><CheckArt/><MistArt/></div>
       <Dialog.Content className="case-roll" data-phase={phase} data-locked={locked}
         onEscapeKeyDown={e=>{if(locked)e.preventDefault()}} onInteractOutside={e=>{if(locked)e.preventDefault()}}>
+        <div className="roll-hit-area" aria-hidden="true"/>
         <BadgeArt/>
         <Dialog.Description className="roll-action"><span>[{skill.toUpperCase()}]</span> {choice?.text}</Dialog.Description>
         <Dialog.Title>{skill}</Dialog.Title>
-        <div className="roll-attribute">Проверка на {STATS[stat].full.toLowerCase().replace(/а$/, "у")}</div>
+        <div className="roll-attribute">Проверка на {STATS[stat].full.toLowerCase().replace(/а$/, "у")}
+          {choice?.check.edge === "advantage" ? " · Преимущество" : choice?.check.edge === "disadvantage" ? " · Помеха" : ""}
+        </div>
         <div className="roll-target">сложность<strong>{choice?.check.dc??roll?.dc}</strong></div>
         <div className="novel-die" ref={setNode}/>
         <button className="roll-die" aria-label="Бросить кубик" aria-disabled={locked||!loaded}
           onPointerEnter={()=>{if(!locked)die.current?.hover(true,{reduced:reducedMotion()})}}
           onPointerLeave={()=>{if(!locked)die.current?.hover(false,{reduced:reducedMotion()})}}
-          onClick={()=>{if(loaded&&!locked){setSent(true);die.current?.stopBounce();submit()}}}/>
+          onClick={()=>{
+            if(!loaded||locked)return;
+            setSent(true);
+            die.current?.stopBounce();
+            submit();
+          }}/>
         <div className="roll-message" role="status" aria-label={result?`На кубике ${roll?.d20}, итог ${roll?.total}`:undefined}>
-          {result?(phase==="success"?"УСПЕХ!":"НЕУДАЧА!") : !locked?"Нажмите на кубик для броска":""}
+          {result?(phase==="success"?"УСПЕХ!":"НЕУДАЧА!") : locked?"Бросок…":"Нажмите на кубик для броска"}
         </div>
         {base !== 0 && <div className="roll-bonus attribute"><strong>{signed(base)}</strong>{STATS[stat].full}</div>}
         {trained !== 0 && <div className="roll-bonus training"><strong>{signed(trained)}</strong>{skill}</div>}

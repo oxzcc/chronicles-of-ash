@@ -301,7 +301,7 @@ html.still .original-art *,html.reduce-motion .original-art *{animation:none!imp
 .roll-light .check-orbit{transform-origin:960.5px 544.5px;transform-box:view-box;animation:orbit-drift 60s linear infinite}
 .case-roll>*:not(svg){position:absolute;margin:0}
 .case-roll :is(h2,.roll-action,.roll-attribute,.roll-target,.roll-message){left:660px;width:600px;animation:panel-in .23s var(--ease) .04s backwards}
-.case-roll .roll-action{top:153px;left:300px;width:1320px;font:500 24px/32px Novel}
+.case-roll .roll-action{top:153px;left:300px;width:1320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 24px/32px Novel}
 .roll-action span{color:#56a57f;font:700 20px Novel;letter-spacing:.2px}
 .case-roll h2{top:233px;font:500 32px/39px NovelSC}
 .roll-attribute{top:279px;font:500 26px/32px Novel;opacity:.6}
@@ -312,6 +312,12 @@ html.still .original-art *,html.reduce-motion .original-art *{animation:none!imp
 .case-roll[data-locked=true] .roll-die{cursor:default}
 .case-roll .roll-die:focus-visible{background:#c9ffe01a}
 .roll-message{top:665px;color:#fff9}
+.case-roll .roll-hit-area{left:610px;top:120px;width:700px;height:735px;pointer-events:auto}
+@media(max-width:650px) and (orientation:portrait){
+  .roll-light,.case-roll{transform:translate(-50%,-50%) scale(max(var(--novel-scale),.5))}
+  .case-roll .roll-action{top:146px;left:50%;width:min(640px,calc(200vw - 48px));translate:-50% 0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;font-size:26px}
+  .case-roll .roll-hit-area{left:50%;width:min(700px,calc(200vw - 40px));translate:-50% 0}
+}
 .case-roll:is([data-phase=success],[data-phase=failure]) .roll-message{top:657px;font:700 48px/59px Novel;color:#f1ff99;text-shadow:0 0 35px #d7ff54,0 0 65px #d7ff54;animation:verdict-in .32s var(--ease)}
 .case-roll[data-phase=failure] .roll-message{color:#ff5353;text-shadow:0 0 35px #e52323,0 0 65px #e52323}
 @keyframes verdict-in{from{opacity:0}}

@@ -1,7 +1,7 @@
 import { skillCheck, type CheckResult, type Edge, type Rng } from "@ash/engine";
 import type { World } from "@ash/worlds";
 import { narratorSystemPrompt, narratorUserPrompt, promptVersion, rollCheckTool, ROLL_CHECK, type SceneContext } from "./prompts/gm";
-import { parseGmResponse, partialBeats, partialSpeaker, type Beat, type GmResponse, type Speaker } from "./schema";
+import { gmResponseSchema, parseGmResponse, partialBeats, partialSpeaker, type Beat, type GmResponse, type Speaker } from "./schema";
 import { addUsage, emptyUsage, type ChatMessage, type LlmProvider, type Usage } from "./types";
 
 export const MAX_CHECKS_PER_TURN = 2;
@@ -20,12 +20,15 @@ export interface NarratorTurnOptions {
   onSpeaker?: (speaker: Speaker) => void;
   /** false — модели не даётся roll_check (например, проверка уже брошена игрой). */
   allowChecks?: boolean;
+  /** В Аркхэме инструмент предлагает бросок. null — предложение принято, строка — причина отказа. */
+  offerCheck?: (args: Record<string, unknown>) => string | null;
   /** Бросок сделан — клиент показывает анимацию до продолжения текста. */
   onRoll?: (roll: CheckResult) => void | Promise<void>;
 }
 
 export interface NarratorTurnResult {
   response: GmResponse;
+  offeredCheck?: true;
   rolls: CheckResult[];
   usage: Usage;
   model: string;
@@ -57,11 +60,13 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
   ];
   const rules = o.world.rules;
   const tool = rollCheckTool(rules);
+  const canAsk = o.allowChecks !== false && (o.world.id !== "arkham" || !!o.offerCheck);
   const rolls: CheckResult[] = [];
   let usage = emptyUsage();
   let requests = 0;
   let model = o.model;
   let retried = false;
+  let offered = false;
   let shown = "";
   let speakerSent = false;
   const onText = (_d: string, full: string) => {
@@ -81,7 +86,7 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
   };
 
   for (let step = 0; step < MAX_CHECKS_PER_TURN + 2; step++) {
-    const allowTools = o.allowChecks !== false && rolls.length < MAX_CHECKS_PER_TURN;
+    const allowTools = canAsk && !offered && rolls.length < MAX_CHECKS_PER_TURN;
     const res = await o.provider.complete({
       model: o.model,
       messages,
@@ -89,7 +94,7 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
       // Скрытые рассуждения считаются в выход: на тяжёлых сценах (ужас в подвале) 2000 не хватало и JSON обрывался.
       maxTokens: 3500,
       signal: o.signal,
-      onText,
+      onText: o.offerCheck && allowTools ? undefined : onText,
     });
     requests++;
     usage = addUsage(usage, res.usage);
@@ -99,6 +104,13 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
     if (calls.length) {
       messages.push({ role: "assistant", content: res.text, toolCalls: calls });
       for (const call of calls) {
+        if (o.offerCheck) {
+          const reason = offered ? "Опиши исход без дополнительного броска." : o.offerCheck(parseArgs(call.arguments));
+          offered = true;
+          if (reason === null) return { response: gmResponseSchema(rules).parse({}), offeredCheck: true, rolls, usage, model, promptVersion: promptVersion(o.world), requests, degraded: false, rawText: "" };
+          messages.push({ role: "tool", toolCallId: call.id, content: reason });
+          continue;
+        }
         if (rolls.length >= MAX_CHECKS_PER_TURN) {
           messages.push({ role: "tool", toolCallId: call.id, content: "Лимит проверок за ход исчерпан. Опиши исход без броска." });
           continue;

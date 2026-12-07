@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./history";
 export * from "./turn";
+export { publicSuggestions } from "./case-checks";
 export * from "./new-game";
 export * from "./progress";
 export * from "./pregen";

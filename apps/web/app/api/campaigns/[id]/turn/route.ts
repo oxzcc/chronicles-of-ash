@@ -1,5 +1,5 @@
 import { publicCampaign, secureRng, type CombatMove } from "@ash/engine";
-import { arrivalView, ensureBackground, ensureEmotion, ensureNpc, GameError, loadCampaign, playTurn, prepareVisuals, saveTurn, sceneView, type TurnInput } from "@ash/game";
+import { arrivalView, ensureBackground, ensureEmotion, ensureNpc, GameError, loadCampaign, playTurn, prepareVisuals, publicSuggestions, reserveCaseRoll, saveTurn, sceneView, type TurnInput } from "@ash/game";
 import { worldOf } from "@ash/worlds";
 import { currentUser, errorResponse, getDb, getRouter, getWorldBible, sseStream, withCampaignLock } from "@/lib/server";
 
@@ -17,11 +17,14 @@ function parseInput(body: any): TurnInput {
       return { kind: body.kind };
     case "action":
       return { kind: "action", text: String(body.text ?? "") };
+    case "confirmCheck":
+    case "cancelCheck":
+      return { kind: body.kind, id: String(body.id ?? "").slice(0, 36) };
     case "travel":
       return { kind: "travel", to: String(body.to ?? "") };
     case "choice":
       if (!Number.isInteger(body.index) || body.index < 0 || body.index > 5) throw new GameError("Неизвестный вариант.");
-      return { kind: "choice", index: body.index };
+      return { kind: "choice", index: body.index, turnNo: Number.isSafeInteger(body.turnNo) ? body.turnNo : undefined };
     case "combat":
       if (!MOVES.includes(body.move)) throw new GameError("Неизвестное действие в бою.");
       return { kind: "combat", move: body.move, target: Number.isInteger(body.target) ? body.target : undefined };
@@ -61,9 +64,28 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const db = getDb();
       const c = await loadCampaign(db, userId, id);
       const world = worldOf(c.state.character);
+      const previousCheck = c.state.campaign.case?.pendingCheck?.id ?? null;
+      if (input.kind === "choice" && input.turnNo !== undefined && input.turnNo !== c.turnNo) {
+        throw new GameError("Этот вариант уже неактуален. Обнови страницу.", 409);
+      }
+      const rollKey = input.kind === "choice" ? `choice:${input.index}`
+        : input.kind === "confirmCheck" ? `confirm:${input.id}` : null;
+      const reserved = c.state.campaign.case?.rolledCheck;
+      let expectedRoll = reserved?.key ?? null;
+      if (reserved && reserved.key !== rollKey) {
+        throw new GameError("Заверши начатую проверку, чтобы продолжить расследование.", 409);
+      }
       const out = await playTurn(
         {
-          router: getRouter(), tier, worldBible: getWorldBible(world), rng: secureRng, signal: req.signal, emit: (e) => send(e.type, e),
+          router: getRouter(), tier, worldBible: getWorldBible(world), rng: secureRng, signal: req.signal,
+          emit: (event) => send(event.type, event),
+          commitCaseRoll: world.id === "arkham" && rollKey ? async (roll) => {
+            if (reserved) return reserved.roll;
+            const result = roll();
+            await reserveCaseRoll(db, c, previousCheck, { key: rollKey, roll: result });
+            expectedRoll = rollKey;
+            return result;
+          } : undefined,
           // Портрет нового NPC начинает рисоваться, пока мастер ещё дописывает ход.
           onSpeaker: (s) => void ensureNpc(db, c.id, world, s).catch((e) => console.error("[images] early npc", e)),
           // Лицо с эмоцией — тоже пока мастер пишет; для нового NPC (портрета ещё нет) — после хода.
@@ -81,15 +103,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         c.state, c.recent, input,
       );
       // Картинки — в очередь до сохранения: фон локации записывается в состояние кампании.
-      await prepareVisuals(db, c.id, out.state, out.records).catch((e) => console.error("[images] prepare", e));
-      const turnNo = await saveTurn(db, c, out.state, out.records);
+      if (out.records.some((r) => r.kind !== "checkOffer")) {
+        await prepareVisuals(db, c.id, out.state, out.records).catch((e) => console.error("[images] prepare", e));
+      }
+      if (out.state.campaign.case) delete out.state.campaign.case.rolledCheck;
+      const turnNo = await saveTurn(db, c, out.state, out.records, previousCheck, expectedRoll);
       send("done", {
         // Клиенту — без разгадки, ответов и ненайденных улик.
         turnNo, character: out.state.character, campaign: publicCampaign(out.state.campaign),
-        turns: out.records.map((r, i) => ({
+        turns: out.records.flatMap((r, i) => r.kind === "checkOffer" ? [] : [{
           turnNo: c.turnNo + i + 1, kind: r.kind, action: r.action, narration: r.narration, beats: r.beats, speaker: r.speaker, line: r.line,
-          rolls: r.rolls, suggestions: r.suggestions, combatEvents: r.combatEvents, effects: r.applied?.effects ?? [],
-        })),
+          rolls: r.rolls, suggestions: publicSuggestions(r.suggestions, world.id === "arkham"), combatEvents: r.combatEvents, effects: r.applied?.effects ?? [],
+        }]),
         costUsd: out.records.reduce((s, r) => s + r.usage.costUsd, 0),
         scene: await sceneView(db, c.id, c.characterId, out.state.campaign),
       });

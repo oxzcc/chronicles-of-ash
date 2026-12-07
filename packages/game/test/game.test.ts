@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { CASE_HUB_ID, mulberry32, neighbors, sameName, startCombat, type CharacterDraft } from "@ash/engine";
+import { CASE_HUB_ID, mulberry32, neighbors, publicCampaign, sameName, startCombat, type CharacterDraft } from "@ash/engine";
 import { getWorld } from "@ash/worlds";
 import { createRouter, type CompletionRequest, type CompletionResult, type LlmProvider } from "@ash/llm";
 import { createDb, images, npcs } from "@ash/db";
 import { eq } from "drizzle-orm";
 import {
-  campaignTurns, ConflictError, createCampaign, ensureUser, GameError, loadCampaign, newGame, playTurn, saveTurn,
+  campaignTurns, ConflictError, createCampaign, ensureUser, GameError, loadCampaign, newGame, playTurn, publicSuggestions, reserveCaseRoll, saveTurn,
   type GameEvent, type TurnDeps,
 } from "../src/index";
 
@@ -58,13 +58,94 @@ describe("новая игра", () => {
 
 describe("мир Аркхэма", () => {
   const arkhamDraft: CharacterDraft = { world: "arkham", phobia: "Мертвецы", name: "Агнес", gender: "f", race: "human", cls: "journalist", base: { ...getWorld("arkham").rules.recommended.journalist! }, skills: ["Обман", "Архивы"] };
+  it("готовые варианты бросают кубик только при объявленной проверке", async () => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "visible-rolls" });
+    const events: GameEvent[] = [];
+    const suggestions = [{ text: "Спрашиваю про архив" }, {
+      text: "Выдаю себя за архивариуса", skill: "Обман", dc: 13, kind: "risk", obstacle: "доступ в архив",
+      approach: "talk", stake: "Могут попросить удостоверение.", failure: "Дежурная задерживает тебя, но называет имя заведующей.",
+    }, { text: "Открываю дверь", skill: "Обман", dc: 13 }];
+    const started = await playTurn(deps({ router: scriptedRouter([{ suggestions }]) }), g, [], { kind: "start" });
+    expect(started.records[0]!.suggestions[2]).toEqual({ text: "Открываю дверь" });
+    expect(publicSuggestions(started.records[0]!.suggestions, true)[1]!.check).toEqual({
+      skill: "Обман", dc: 13, edge: "none", stake: "Могут попросить удостоверение.",
+    });
+    const turnDeps = deps({ emit: (event) => events.push(event) });
+
+    const plain = await playTurn(turnDeps, g, started.records, { kind: "choice", index: 0 });
+    expect(plain.records[0]!.rolls).toEqual([]);
+    expect(events.filter((event) => event.type === "roll")).toEqual([]);
+
+    const nextOptions = await playTurn(deps({ router: scriptedRouter([{ suggestions }]) }), g, [...started.records, ...plain.records], { kind: "action", text: "Подхожу к стойке" });
+    const checked = await playTurn(turnDeps, g, [...started.records, ...plain.records, ...nextOptions.records], { kind: "choice", index: 1 });
+    expect(checked.records[0]!.rolls).toMatchObject([{ skill: "Обман", dc: 13 }]);
+    expect(events.filter((event) => event.type === "roll")).toHaveLength(1);
+  });
+
+  it("свободное действие ждёт подтверждения, а провал сохраняет доступную ключевую улику", async () => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "check-approval" });
+    const w = g.campaign;
+    const clue = w.case!.clues.find((c) => c.id === "c1")!;
+    w.current = clue.at;
+    const check = {
+      kind: "risk", skill: "Скрытность", dc: 13, obstacle: "доступ к чашке", approach: "stealth",
+      stake: "Сторож может заметить следы.", failure: "Сторож замечает следы и идёт к окну.", discovery: clue.id,
+    };
+    const requests: CompletionRequest[] = [];
+    const provider: LlmProvider = {
+      name: "approval",
+      async complete(req) {
+        requests.push(req);
+        return {
+          text: JSON.stringify({ beats: [{ text: "Ты находишь на дне чашки осадок.", speaker: null }] }),
+          toolCalls: req.tools?.length ? [{ id: "check", name: "roll_check", arguments: JSON.stringify(check) }] : [],
+          usage: { inputTokens: 1, outputTokens: 1, cachedTokens: 0, costUsd: 0 }, model: "s", finishReason: "stop",
+        };
+      },
+    };
+    const events: GameEvent[] = [];
+    let dice = 0;
+    const turnDeps = deps({ router: { ...fakeRouter(), route: () => ({ provider, model: "s" }) }, emit: (event) => events.push(event), rng: () => (++dice, 0.1) });
+    const first = await playTurn(turnDeps, g, [], { kind: "action", text: "Пробираюсь к чашке" });
+    expect(first.records.map((r) => r.kind)).toEqual(["checkOffer"]);
+    expect(dice).toBe(0);
+    expect(events).toHaveLength(0);
+    expect(clue.found).toBe(false);
+    const offer = publicCampaign(w).case!.pendingCheck!;
+    expect(offer.check).toEqual({ skill: "Скрытность", dc: 13, edge: "none", stake: check.stake });
+    await playTurn(turnDeps, g, first.records, { kind: "cancelCheck", id: offer.id });
+    await expect(playTurn(turnDeps, g, first.records, { kind: "confirmCheck", id: offer.id })).rejects.toThrow(/неактуальна/);
+    const next = await playTurn(turnDeps, g, first.records, { kind: "action", text: "Пробираюсь к чашке" });
+    const id = w.case!.pendingCheck!.id;
+    const result = await playTurn(turnDeps, g, next.records, { kind: "confirmCheck", id });
+    expect(result.records[0]!.rolls[0]!.success).toBe(false);
+    expect(requests.at(-1)?.messages[1]?.content).toContain(check.failure);
+    expect(clue.found).toBe(true);
+    expect(result.records[0]!.narration).toContain(check.failure);
+    expect(dice).toBe(1);
+    const repeat = await playTurn(turnDeps, g, result.records, { kind: "action", text: "Снова крадусь к чашке" });
+    expect(w.case!.pendingCheck).toBeUndefined();
+    expect(repeat.records[0]!.rolls).toEqual([]);
+    expect(dice).toBe(1);
+
+    // Улика найдена после первой попытки; движок допускает её для того же подхода только один раз.
+    Object.assign(check, { evidence: clue.id });
+    await playTurn(turnDeps, g, repeat.records, { kind: "action", text: "Использую осадок, пробираясь тем же путём" });
+    const retry = w.case!.pendingCheck!;
+    expect(retry.check.evidence).toBe(clue.id);
+    const retried = await playTurn(turnDeps, g, [], { kind: "confirmCheck", id: retry.id });
+    expect(dice).toBe(2);
+    await playTurn(turnDeps, g, retried.records, { kind: "action", text: "Снова использую осадок и крадусь к чашке" });
+    expect(w.case!.pendingCheck).toBeUndefined();
+    expect(dice).toBe(2);
+  });
   it("опасное действие остаётся сценой даже при боевом ответе модели", async () => {
     const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "a" });
     expect(g.usedFallback).toBe(false);
     expect(g.character.world).toBe("arkham");
     expect(g.campaign.locations[0]!.type).toBe("office");
     const a = await playTurn(deps(), g, [], { kind: "start" });
-    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-7");
+    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-8");
     expect(g.campaign.npc?.name).toBe("Сержант Маллой");
     const b = await playTurn(deps(), g, a.records, { kind: "action", text: "Нападаю на громилу" });
     expect(g.campaign.combat).toBeNull();
@@ -108,7 +189,7 @@ describe("мир Аркхэма", () => {
     const scripted = scriptedRouter([{
       beats: [{ speaker: null, text: "В чашке — горький зеленоватый осадок.", finds: [{ ref: "c1", quote: "горький зеленоватый осадок" }, { ref: "c3", quote: "в чашке" }] }],
       clues: ["c1", "c3"], reveal: ["L5"],
-      suggestions: [{ text: "Показываю осадок", present: "c1" }, { text: "Показываю футляр", present: "c4" }],
+      suggestions: [{ text: "Показываю осадок", present: "c1", skill: "Убеждение", dc: 13 }, { text: "Показываю футляр", present: "c4" }],
     }]);
     const t = await playTurn(deps({ router: scripted }), g, recs, { kind: "travel", to: "L1" });
     expect(w.case!.visits).toBe(1);
@@ -371,6 +452,65 @@ describe.skipIf(!url)("база", () => {
     await saveTurn(db, c2, r2.state, r2.records);
     expect((await campaignTurns(db, id)).at(-1)!.effects.map((e) => e.kind)).toEqual(["gold", "item"]);
     await expect(loadCampaign(db, crypto.randomUUID(), id)).rejects.toThrow(/не найдена/);
+  });
+
+  it("проверка хранится между запросами, отмена защищена от записи из устаревшего состояния", async () => {
+    const uid = crypto.randomUUID();
+    await ensureUser(db, uid);
+    const arkham = getWorld("arkham");
+    const surveyor: CharacterDraft = {
+      world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: "Мертвецы",
+      base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"],
+    };
+    const state = await newGame({ router: fakeRouter(), tier: "free", draft: surveyor, rng: mulberry32(1), seed: "check-db" });
+    const id = await createCampaign(db, uid, state);
+    const loaded = await loadCampaign(db, uid, id);
+    const offer = await playTurn(deps(), loaded.state, loaded.recent, { kind: "action", text: "Крадусь к закрытому помещению" });
+    const checkId = offer.state.campaign.case!.pendingCheck!.id;
+    expect(await saveTurn(db, loaded, offer.state, offer.records, null)).toBe(1);
+    const stale = await loadCampaign(db, uid, id);
+    const other = await loadCampaign(db, uid, id);
+    expect(stale.state.campaign.case!.pendingCheck!.id).toBe(checkId);
+    const cancelled = await playTurn(deps(), other.state, other.recent, { kind: "cancelCheck", id: checkId });
+    expect(await saveTurn(db, other, cancelled.state, cancelled.records, checkId)).toBe(1);
+    await expect(saveTurn(db, stale, stale.state, [], checkId)).rejects.toBeInstanceOf(ConflictError);
+    const next = await loadCampaign(db, uid, id);
+    expect(next.state.campaign.case!.pendingCheck).toBeUndefined();
+    const another = await playTurn(deps(), next.state, next.recent, { kind: "action", text: "Крадусь к закрытому помещению" });
+    const anotherId = another.state.campaign.case!.pendingCheck!.id;
+    await saveTurn(db, next, another.state, another.records, null);
+    const rolling = await loadCampaign(db, uid, id);
+    const key = `confirm:${anotherId}`;
+    const events: GameEvent[] = [];
+    const interrupted = scriptedRouter([]);
+    interrupted.route().provider.complete = async () => {
+      expect(events[0]?.type).toBe("roll");
+      expect((await loadCampaign(db, uid, id)).state.campaign.case!.rolledCheck?.key).toBe(key);
+      throw new Error("Ответ мастера прервался");
+    };
+    await expect(playTurn(deps({
+      router: interrupted,
+      emit: (event) => events.push(event),
+      commitCaseRoll: async (roll) => {
+        const saved = roll();
+        await reserveCaseRoll(db, rolling, anotherId, { key, roll: saved });
+        return saved;
+      },
+    }), rolling.state, rolling.recent, { kind: "confirmCheck", id: anotherId })).rejects.toThrow("Ответ мастера прервался");
+
+    const retry = await loadCampaign(db, uid, id);
+    const saved = retry.state.campaign.case!.rolledCheck!;
+    expect(publicCampaign(retry.state.campaign).case).not.toHaveProperty("rolledCheck");
+    await expect(reserveCaseRoll(db, retry, anotherId, saved)).rejects.toBeInstanceOf(ConflictError);
+    await expect(saveTurn(db, retry, retry.state, [], anotherId, null)).rejects.toBeInstanceOf(ConflictError);
+    const done = await playTurn(deps({
+      rng: () => { throw new Error("Повторный запрос не бросает кубик"); },
+      commitCaseRoll: async () => saved.roll,
+    }), retry.state, retry.recent, { kind: "confirmCheck", id: anotherId });
+    expect(done.records[0]!.rolls).toEqual([saved.roll]);
+    delete done.state.campaign.case!.rolledCheck;
+    await saveTurn(db, retry, done.state, done.records, anotherId, key);
+    expect((await loadCampaign(db, uid, id)).state.campaign.case!.rolledCheck).toBeUndefined();
   });
 });
 

@@ -10,8 +10,9 @@ export interface GameState {
 export type TurnInput =
   | { kind: "start" }
   | { kind: "action"; text: string }
+  | { kind: "confirmCheck" | "cancelCheck"; id: string }
   /** Вариант из последнего ответа мастера по номеру — проверку и СЛ сервер берёт из сохранённого варианта. */
-  | { kind: "choice"; index: number }
+  | { kind: "choice"; index: number; turnNo?: number }
   | { kind: "travel"; to: string }
   /** Дело: закончить текущую сцену и выйти на служебную улицу-хаб, не тратя визит. */
   | { kind: "leave" }
@@ -26,7 +27,7 @@ export type TurnInput =
   /** Дело: показать найденную улику собеседнику; text — что герой при этом говорит (из варианта). */
   | { kind: "present"; clue: string; text?: string };
 
-export type TurnKind = TurnInput["kind"] | "knockout" | "breakdown";
+export type TurnKind = Exclude<TurnInput["kind"], "confirmCheck" | "cancelCheck"> | "knockout" | "breakdown" | "checkOffer";
 
 /** Одна запись в журнале кампании = одна строка таблицы turns. */
 export interface TurnRecord {
@@ -64,6 +65,8 @@ export interface TurnDeps {
   rng: Rng;
   signal?: AbortSignal;
   emit?: (e: GameEvent) => void;
+  /** Сохраняет или возвращает уже определённый бросок до запроса к рассказчику. */
+  commitCaseRoll?: (roll: () => CheckResult) => Promise<CheckResult>;
   /** Рассказчик назвал NPC (ещё идёт ход) — для раннего старта портрета. */
   onSpeaker?: (speaker: Speaker) => void;
   /** У реплики NPC появилась эмоция (ещё идёт ход) — лицо начинает рисоваться раньше. Зовётся по разу на имя и эмоцию. */

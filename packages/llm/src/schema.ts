@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { checkable, DC_MAX, DC_MIN, raceKeys, type NpcNote, type Ruleset } from "@ash/engine";
+import { CASE_CHECK_APPROACHES, checkable, DC_MAX, DC_MIN, raceKeys, type CaseCheck, type NpcNote, type Ruleset } from "@ash/engine";
 
 /**
  * JSON-контракт ответа мастера (gm-2). Ответ — последовательность реплик (beats):
@@ -115,23 +115,52 @@ const BeatSchema = z
     return beat;
   });
 
+const caseCheckFields = {
+  kind: z.enum(["risk", "sanity"]),
+  skill: z.string().trim().min(1),
+  dc: z.coerce.number().int().min(DC_MIN).max(DC_MAX),
+  edge: z.enum(["none", "advantage", "disadvantage"]).default("none"),
+  obstacle: z.string().trim().min(3).max(80),
+  approach: z.enum(CASE_CHECK_APPROACHES),
+  stake: z.string().trim().min(8).max(160),
+  failure: z.string().trim().min(8).max(240),
+  evidence: z.string().trim().min(1).max(8).optional().catch(undefined),
+  discovery: z.string().trim().min(1).max(8).optional().catch(undefined),
+  support: z.string().trim().min(1).max(40).optional().catch(undefined),
+  item: z.string().trim().min(1).max(40).optional().catch(undefined),
+};
+const caseCheckSchema = z.object(caseCheckFields);
+
+export function parseCaseCheck(raw: unknown, rules: Ruleset): CaseCheck | null {
+  const parsed = caseCheckSchema.safeParse(raw);
+  if (!parsed.success) return null;
+  const check = parsed.data;
+  if (check.kind === "sanity" && check.skill !== "Мудрость") return null;
+  return checkable(rules).includes(check.skill) ? check : null;
+}
+
 export interface Suggestion {
   text: string;
   /** Проверка, если исход варианта неочевиден: навык и сложность видны игроку заранее. */
-  check?: { skill: string; dc: number };
+  check?: { skill: string; dc: number; stake?: string; edge?: CaseCheck["edge"]; caseCheck?: CaseCheck };
   /** Дело: вариант предъявляет найденную улику (её id). Игра оставляет его, только если улика найдена. */
   present?: string;
 }
 
-const suggestionSchema = (checks: string[]) => z.union([
+const suggestionSchema = (rules: Ruleset) => z.union([
   z.string().transform((text): Suggestion => ({ text })),
   z
     .object({ text: z.string(), skill: z.string().optional().catch(undefined), dc: z.coerce.number().optional().catch(undefined), present: z.string().optional().catch(undefined) })
+    .passthrough()
     .transform((s): Suggestion => {
-      const skill = s.skill && checks.includes(s.skill.trim()) ? s.skill.trim() : null;
+      const skill = s.skill && checkable(rules).includes(s.skill.trim()) ? s.skill.trim() : null;
       const dc = Number.isFinite(s.dc) ? Math.min(DC_MAX, Math.max(DC_MIN, Math.round(s.dc!))) : 13;
       const present = s.present?.trim().slice(0, 8);
-      return { text: s.text, ...(skill ? { check: { skill, dc } } : {}), ...(present ? { present } : {}) };
+      const caseCheck = rules.id === "arkham" ? parseCaseCheck(s, rules) : null;
+      const check = caseCheck
+        ? { skill: caseCheck.skill, dc: caseCheck.dc, stake: caseCheck.stake, edge: caseCheck.edge, caseCheck }
+        : skill ? { skill, dc } : undefined;
+      return { text: s.text, ...(check ? { check } : {}), ...(present ? { present } : {}) };
     }),
 ]);
 
@@ -203,7 +232,7 @@ const rawResponseSchema = (r: Ruleset) => z.object({
 
 /** Схема ответа мастера для правил мира: расы NPC и навыки проверок — из мира. */
 function buildGmResponseSchema(rules: Ruleset) {
-  const SuggestionSchema = suggestionSchema(checkable(rules));
+  const SuggestionSchema = suggestionSchema(rules);
   return rawResponseSchema(rules).transform((r) => {
     let beats = r.beats.map((b) => BeatSchema.safeParse(b)).flatMap((x) => (x.success && x.data.text ? [x.data] : [])).slice(0, 12);
     if (!beats.length && r.narration?.trim()) {

@@ -1,4 +1,5 @@
 import { clamp } from "./dice";
+import type { CaseCheck, CaseCheckAttempt, CheckResult, PendingCaseCheck } from "./checks";
 import { effect, type TurnEffect } from "./effects";
 import { findPlace, layoutCampaign, locationById, travel, type Campaign, type MapLocation, type QuestSeed } from "./world";
 import { matchName, normName, sameWord } from "./names";
@@ -104,6 +105,10 @@ export interface CaseState {
   twist?: string;
   /** Ход, на котором поворот наступил. */
   twistAt?: number;
+  checkAttempts?: CaseCheckAttempt[];
+  pendingCheck?: PendingCaseCheck;
+  /** Результат уже показан игроку; сохраняется между попытками завершить тот же ход. */
+  rolledCheck?: { key: string; roll: CheckResult };
 }
 
 /** Сырое дело от модели — до проверки. Места — как у квеста, ссылки — индексами мест и улик. */
@@ -441,6 +446,7 @@ export interface PublicCase {
   /** Сколько выводов можно сделать прямо сейчас (для кнопки реконструкции). */
   canDeduce: number;
   result: CaseResult | null;
+  pendingCheck?: Omit<PendingCaseCheck, "check"> & { check: Pick<CaseCheck, "skill" | "dc" | "edge" | "stake"> };
   /** Только после закрытия. */
   reveal?: { truth: string; answers: Record<string, string>; par: number };
 }
@@ -458,7 +464,12 @@ export function publicCampaign(w: Campaign): PublicCampaign {
   ensureCaseHub(w);
   const known = new Set(c.known);
   const { case: _secret, ...rest } = w;
+  const pending = c.pendingCheck;
   const pub: PublicCase = {
+    ...(pending && !c.result ? { pendingCheck: {
+      id: pending.id, text: pending.text,
+      check: { skill: pending.check.skill, dc: pending.check.dc, edge: pending.check.edge, stake: pending.check.stake },
+    } } : {}),
     clues: c.clues.filter((x) => x.found).map(({ id, text, title, at, requires }) => ({ id, text, at, ...(title ? { title } : {}), ...(requires ? { requires } : {}) })),
     // Только то, что видно со стороны: мотивы, алиби, тайны и ложь — у мастера.
     people: c.people.filter((p) => known.has(p.at)).map(({ name, role, at, gender, look }) => ({ name, role, at, ...(gender ? { gender } : {}), ...(look ? { look } : {}) })),
