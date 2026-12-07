@@ -1,0 +1,128 @@
+@font-face{font-family:book;src:url(assets/CormorantGaramond.ttf)}
+@font-face{font-family:sc;src:url(assets/CormorantSC-Medium.ttf)}
+[hidden]{display:none!important}
+body{overflow:hidden}
+article{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) scale(var(--scale));width:1920px;height:var(--height);overflow:hidden;text-align:center;font:500 20px/24px book}
+#hero{position:absolute;top:237px;left:50%;transform:translateX(-50%);height:min(851px,var(--cap));max-width:650px;object-fit:contain;mask-image:linear-gradient(black 62%,transparent 100%);transition:opacity .24s}
+#hero.alt{top:181px}
+#sheet{position:absolute;left:164px;top:0;bottom:0;width:480px;scroll-padding-block:88px;mask-image:linear-gradient(transparent,black 88px,black calc(100% - 88px),transparent);overflow:auto;scrollbar-width:none;overscroll-behavior:contain}
+#content{width:448px;margin:auto;padding:159px 0 88px}
+#job{display:block;font:20px/24px sc;margin-bottom:12px}
+article input,textarea{display:block;width:448px;border:none;background:radial-gradient(ellipse,#0009,transparent),url(assets/field.svg) center/100% 100% no-repeat;color:white;text-align:center;font:inherit;padding:20px 26px;resize:none;overflow:hidden;filter:drop-shadow(0 4px 8px #0006)}
+textarea{field-sizing:content;min-height:64px;margin:16px 0 20px}
+#nickname{font:48px/64px sc;padding:0 16px;height:66px}
+::placeholder{color:#ffffff80}
+article :is(input,textarea):focus{outline:none;filter:brightness(1.65)}
+article button{font:inherit;color:white;border:1px solid #ffffff40;background:none;border-radius:40px;padding:4px 16px}
+article button:hover:enabled{border-color:white;background-color:#ffffff20}
+article button[aria-pressed=true]:enabled{background-color:white;color:black}
+article button:disabled{cursor:default}
+article button span{opacity:.5;font-weight:700;margin-left:8px}
+#gender,#variants,#skills,#fears{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+#gender{gap:16px}
+#sheet h2{display:flex;align-items:center;gap:8px;font:500 24px/30px book;margin:31px 0 2px}
+#sheet h2:before,#sheet h2:after{content:"";height:3px;flex:1;background:#315b50;clip-path:polygon(0 50%,36% 0,55% 22%,80% 0,100% 50%,61% 100%,32% 74%)}
+#sheet h2+div,#loading{color:#ffffff80}
+#stats{margin:16px auto 0;display:grid;grid-template-columns:repeat(3,136px);justify-content:center;row-gap:10px}
+#stats div div{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:6px}
+#stats b{background:url(assets/counter.svg) center/contain no-repeat;font:700 36px/60px book;color:#100e08;width:60px}
+#stats button{border:none;border-radius:0;width:24px;height:28px;padding:0;background:#30cb99;clip-path:polygon(0 50%,40% 36%,100% 0,100% 100%,40% 64%)}
+#stats button:last-child{transform:scaleX(-1)}
+#stats button:hover{filter:brightness(1.4)}
+#stats button:disabled{background:#ffffff30}
+#skills,#fears{margin:16px auto 0;width:420px}
+#track{position:absolute;left:144px;top:max(12px,calc(50% - 349px));width:16px;height:min(693px,calc(100% - 30px));background:#0005;touch-action:none;cursor:pointer}
+#track,#track div{clip-path:polygon(50% 0,100% 8px,100% calc(100% - 8px),50% 100%,0 calc(100% - 8px),0 8px)}
+#track div{background:#498f6d;width:12px;margin:auto;border:1px solid #0c4429}
+aside{position:absolute;top:498px;left:1332px;width:448px}
+#description{background-image:radial-gradient(ellipse,#0009,transparent),url(assets/prompt.svg);margin:12px 0 24px}
+article #generate,article #finish{background:transparent url(assets/generate.svg) center/contain no-repeat;width:192px;height:48px;border:none;border-radius:0}
+#generate:hover,#finish:hover{filter:brightness(1.22) drop-shadow(0 0 10px #68daac88)}
+#loading{font-size:30px;padding-top:22px;animation:pulse 1s infinite alternate}
+#caption{overflow-wrap:anywhere;max-height:180px;overflow:auto}
+#variants{gap:16px;margin:16px auto;width:260px;font:500 24px/32px book}
+#variants button{min-width:45px}
+footer{position:absolute;bottom:0;left:563px;width:793px;height:261px;pointer-events:none}
+article #finish{pointer-events:auto;position:absolute;top:136px;left:280px;width:234px;height:64px;background:none}
+/* Keep the parent transparent to backdrop blending throughout the entrance. */
+footer::before,footer #finish{animation:rise .48s ease-out}
+@keyframes rise{from{transform:translateY(90px);opacity:0}}
+@keyframes pulse{to{opacity:.45}}
+@media(prefers-reduced-motion:reduce){article *,footer::before{animation:none!important;transition:none!important}}
+footer:before{content:"";position:absolute;inset:0;background:url(assets/finish.svg) center/contain no-repeat;mix-blend-mode:screen;mask-image:radial-gradient(ellipse,black 38%,transparent 72%)}
+article #finish{background:url(assets/take.svg) center/contain no-repeat}
+#hero:not(.alt){mask-image:linear-gradient(black 60%,#0009 82%,transparent 99%)}
+#scenery{position:absolute;inset:0;background:url(assets/stage.svg) center/100% 100% no-repeat}
+#hero{top:calc(50% - 307px)}
+#hero.alt{top:calc(50% - 363px)}
+aside{top:calc(50% - 46px)}
+
+#track{top:196px}
+aside h2{position:absolute;left:0;top:-56px;width:448px;height:44px;background:url(assets/look-title.svg) center/contain no-repeat}
+
+/* Cormorant uses old-style numerals with ascenders and descenders. */
+#stats b span{display:block;transform:translateY(-4px)}
+#stats b[data-value="8"] span{transform:translateY(-1px)}
+#stats b:is([data-value="9"],[data-value="13"],[data-value="14"],[data-value="15"]) span{transform:translateY(-7px)}
+button.back-arrow{position:absolute;z-index:2;left:80px;top:80px;width:64px;height:64px;padding:0;border:0;background:transparent url(assets/back.svg) center/contain no-repeat}
+#back{position:fixed;left:calc(50% - 880 * var(--unit));top:calc(50% - min(50dvh,800 * var(--unit)) + 80 * var(--unit));width:calc(64 * var(--unit));height:calc(64 * var(--unit));--unit:min(100vw / 1920,100dvh / 1089,1px)}
+#back:disabled{cursor:default;opacity:1}
+#back:enabled:hover,#back:focus-visible{filter:brightness(1.35) drop-shadow(0 0 6px #56a57f)}
+#hero{mask-repeat:no-repeat}
+@font-face{font-family:sc;src:url(assets/CormorantSC-Bold.ttf);font-weight:700}
+@font-face{font-family:book;src:url(assets/CormorantGaramond-Italic.ttf);font-style:italic;font-weight:300 700}
+main{container-type:inline-size;text-align:center}
+main h1,#scenery h1{position:absolute;width:100%;margin:0;font:48px/54px sc}
+main h1{top:7.72%;font-size:2.5cqw;line-height:2.813cqw;pointer-events:none}
+main section{min-width:0}
+.profession{position:absolute;bottom:24.08%;width:100%;padding:0 .92cqw}
+.profession h2{margin:0 auto .42cqw;max-width:12cqw;font:500 2.08333cqw/2.08333cqw sc}
+.profession p{margin:0;font:italic 500 1.04167cqw/1.25cqw book;text-wrap:balance}
+.talent{position:absolute;left:27%;top:79.5%;font:500 1.25cqw/1.5625cqw book}
+.talent span{margin-left:.73cqw;font:700 1.04167cqw sc;opacity:.5}
+section button{font:600 1.25cqw book;color:black;padding:0}
+#scenery h1{top:47px}
+aside h2{margin:0;font:500 30px/44px book}
+article #generate{font:600 26px/48px book;padding:0}
+article #finish{color:black;font:700 32px/64px book;padding:0}
+/* Only the silhouettes rotate. Each gradient stays in stage coordinates. */
+.orbits{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ .orbit{transform-box:view-box;animation:orbit-turn 60s linear infinite}
+ #orbit2 .orbit,#orbit3 .orbit{animation-direction:reverse}
+}
+@keyframes orbit-turn{to{transform:rotate(360deg)}}
+
+#caseScreen{position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;overflow:hidden;background:#0b100e}
+#caseScreen::backdrop{background:transparent}
+#caseArt,#caseScreen iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#caseScreen iframe{opacity:0;pointer-events:none}
+#caseScreen.playing iframe{opacity:1;pointer-events:auto}
+.seal{transform-origin:960.5px 743.5px;animation:sealTurn 60s linear infinite}
+.seal.reverse{animation-direction:reverse}
+@keyframes sealTurn{to{transform:rotate(360deg)}}
+#caseScreen.still .seal{animation:none}
+
+#skillHint strong{color:#fff;font-weight:700}
+#skills button{transition:background-color .13s,border-color .13s,color .13s}
+#skills button:enabled:hover{background-color:#ffffff38;border-color:#fff}
+#skills button[aria-pressed=true]:enabled:hover{background-color:#d9f2e6}
+#skills button.fixed{
+ border-color:white;color:black;
+ background:white url(assets/stripes.svg) left center/206px 34px no-repeat border-box;
+ -webkit-text-fill-color:currentColor;opacity:1;
+}
+#skills button:disabled:not(.fixed){color:#ffffff80;border-color:#ffffff24}
+#helpTip{
+ position:absolute;z-index:4;pointer-events:none;opacity:0;transition:opacity .12s;
+ width:296px;padding:8px 12px;text-align:left;font:500 18px/22px book;
+ color:white;filter:drop-shadow(0 0 8px #0f131199)
+}
+#helpTip::before{
+ content:"";position:absolute;inset:-2px;z-index:-1;border:20px solid transparent;
+ border-image:url(assets/tooltip.svg) 20 fill stretch
+}
+#helpTip.visible{opacity:1;transition-duration:.18s}
+@media(prefers-reduced-motion:reduce){#skills button,#helpTip{transition:none}}
+
+#creator-error{position:fixed;z-index:200;bottom:3vh;left:25%;width:50%;padding:15px;background:#361c1c;color:white;font:20px serif}#story{color:#bde7d4;font:inherit;background:none;border:0;cursor:pointer}

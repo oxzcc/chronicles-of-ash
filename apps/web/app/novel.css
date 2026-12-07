@@ -1,0 +1,159 @@
+@font-face{font-family:Novel;src:url('/assets/novel/CormorantGaramond.ttf');font-weight:300 700;font-display:swap}
+@font-face{font-family:NovelSC;src:url('/assets/novel/CormorantSC-Medium.ttf');font-display:swap}
+@font-face{font-family:"Cormorant Infant";src:url('/assets/novel/CormorantInfant.ttf');font-weight:300 700}
+@keyframes emerge{from{opacity:0;scale:.976;translate:0 18px}to{opacity:1;scale:1;translate:0 0}}
+@keyframes reveal-sheet{from{opacity:0;translate:var(--from,20px) 0}to{opacity:1;translate:0 0}}
+@keyframes breathe-in{from{opacity:0}to{opacity:1}}
+@keyframes orbit-drift{to{rotate:360deg}}
+.arkham-ui,.novel-profile,.arkham-dossier,.conclude-prompt,.check-panel{font-family:Novel,serif;color:white}
+.arkham-ui .vn-bust-wrap.right{left:auto;right:5%;width:33%;height:83%}
+.arkham-ui .vn-bust-wrap.left{left:4%;width:33%;height:83%}
+.arkham-ui .vn-bust.right{object-position:center bottom}
+.room-name{position:absolute;top:0;left:50%;transform:translateX(-50%);width:min(80vw,950px);text-align:center;font:500 clamp(24px,2.5vw,48px)/1.1 NovelSC,serif;padding:4.5vh 2vw 7vh;background:url('/assets/novel/heading.png') center top/100% 100% no-repeat;z-index:2;pointer-events:none}
+.novel-tools{position:absolute;right:4%;bottom:16%;z-index:4;display:grid;gap:1.4vh;--size:clamp(42px,min(5.3vw,9vh),100px)}
+.novel-tools>button,.novel-tools>button:hover{position:relative;height:var(--size);width:var(--size);border:0;background:transparent url('/assets/novel/buttons.png') center top/100% 332% no-repeat;cursor:pointer;padding:0}
+.novel-tools>button:nth-child(2){background-position:center}
+.novel-tools>button:nth-child(3){background-position:center bottom}
+.novel-tools>button:is(:hover,:focus-visible){filter:brightness(1.45) drop-shadow(0 0 10px #42ac76)}
+.novel-tools>button:is(:hover,:focus-visible)::before{content:"";position:absolute;inset:7%;border:1px solid #bafcce;border-radius:50%}
+.novel-tools>div{position:absolute;right:108%;bottom:0;display:grid;width:230px;background:#0b1816f7;border:1px solid #437764;padding:10px}
+.novel-tools>div>*{background:none;border:none;color:white;font:600 20px Novel;text-align:left;padding:8px}
+.novel-tools>div>*:hover{background:#254538}
+.novel-meters{position:absolute;right:4%;bottom:5%;width:16%;z-index:3;pointer-events:none}
+.novel-meters>div{position:relative;background:#041816cb;text-align:right;clip-path:polygon(5% 0,95% 0,100% 50%,95% 100%,5% 100%,0 50%);font:700 clamp(14px,1.4vw,27px)/1.12 Novel;padding:0 8%;border-block:1px solid #c52c24}
+.novel-meters>div+div{margin:1vh 0 0 10%;border-color:#44936c;font-size:clamp(13px,1.25vw,24px)}
+.novel-meters i{position:absolute;right:0;inset-block:0;background:linear-gradient(110deg,#990400,#630101)}
+.novel-meters div+div i{background:linear-gradient(110deg,#075735,#053620)}
+.novel-meters span{position:relative}
+.arkham-ui .vn-history,.arkham-ui .dialogue-heading,.arkham-ui .speaker-caption>span,.arkham-ui .dialogue-meta>span:first-child{display:none}
+.arkham-ui .vn-dock.interaction-dock,.arkham-ui .vn-dock-close{left:50%;right:auto;transform:translateX(-50%);width:min(53vw,940px);bottom:3vh;max-height:82dvh;gap:6px}
+.arkham-ui .arkham-dialogue{min-height:0;padding:clamp(16px,1.6vw,32px);background:url('/assets/novel/dialogue.png') center/100% 100%;filter:none}
+.arkham-ui .speaker-caption{position:static;padding:0;background:none;height:auto;width:auto;max-width:100%;transform:none;margin-bottom:8px}
+.arkham-ui .speaker-caption strong{color:white;font:500 clamp(22px,2vw,36px)/1 NovelSC}
+.arkham-ui .speaker-caption small{font:500 16px NovelSC}
+.arkham-ui .arkham-dialogue-text{font:600 clamp(17px,1.35vw,26px)/1.23 Novel;color:white;max-height:22vh}
+.arkham-ui .dialogue-meta{margin:0;justify-content:flex-end}
+.arkham-ui .vn-choices .quick-actions{display:grid;grid-template-columns:1fr;background: url('/assets/novel/choices.png') center/100% 100%;gap:0;padding:0;margin:0;border:0}
+.arkham-ui .vn-choices .quick-actions button.texture-button,.arkham-ui button.vn-leave{border:0;border-bottom:1px solid #35665287;justify-content:flex-start;background:transparent;color:white;min-height:0;padding:1.15vh 1.65vw;font:600 clamp(16px,1.3vw,25px)/1.18 Novel;transition:color .15s,background-color .15s,scale .15s}
+.arkham-ui .vn-choices .quick-actions button.texture-button:hover,.arkham-ui button.vn-leave:hover{color:#07120d;background:#fff;scale:1.01;filter:none}
+.arkham-ui .vn-choices .quick-actions .check-tag{color:#62bd92;background:transparent;font:600 .88em NovelSC}
+.arkham-ui .vn-choices .quick-actions button:hover .check-tag{color:#193d2a}
+.arkham-ui .vn-free.action-form{background:url('/assets/novel/dialogue.png') center/100% 100%;padding:.6vh 1.6vw;min-height:6vh;margin:0}
+.arkham-ui .vn-free.action-form input{font:600 clamp(17px,1.35vw,26px) Novel;color:white}
+.arkham-ui .vn-free.action-form input::placeholder{color:#ffffff80}
+.arkham-ui .vn-free.action-form button.texture-button:disabled{display:none}
+.novel-paper,.arkham-ui .vn-free.action-form button.texture-button,.check-footer .texture-button.primary{display:inline-block;background:white;color:#080e0b;font:700 clamp(18px,1.4vw,27px)/1.2 Novel;padding:.4em .7em;border:2px solid #56a57f;clip-path:polygon(0 2%,12% 0,19% 5%,33% 1%,47% 4%,60% 0,75% 3%,99% 0,100% 87%,97% 98%,81% 95%,66% 100%,52% 96%,44% 100%,30% 95%,4% 100%,1% 91%);cursor:pointer;text-decoration:none}
+.novel-paper:hover{background:#c6f5dd;color:#122b20}
+.novel-paper:disabled{opacity:.55;cursor:default}
+.novel-x,.novel-x:hover{position:absolute;right:3%;top:4%;background:radial-gradient(#396651,#08130f 62%,#66b999 66%);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);border:0;color:white;width:54px;height:54px;font:34px/1 Arial;cursor:pointer;padding:0}
+.novel-x:hover{filter:brightness(1.5)}
+.novel-profile{position:fixed;inset:0;z-index:40;background:#0a1513 url('/assets/novel/profile.png') center/cover;display:grid;grid-template-columns:29% 42% 29%;align-items:center;padding:6vh 7vw;animation:breathe-in .65s ease}
+.novel-profile section{background:#07151399;max-height:80vh;overflow:auto;padding:2vw;font:500 clamp(17px,1.3vw,25px)/1.24 Novel;animation:reveal-sheet .5s .07s backwards}
+.novel-profile section:first-child{--from:-42px}
+.novel-profile section:last-of-type{grid-column:3}
+.novel-profile h2,.novel-profile h3{font:500 clamp(23px,2vw,36px) NovelSC;margin:.6em 0 .25em}
+.novel-profile p{margin:.35em 0}
+.novel-profile img{position:absolute;left:30%;width:40%;height:90%;object-fit:contain;object-position:bottom;bottom:0;animation:emerge .65s}
+.novel-profile .novel-meters{right:41%;width:18%}
+.novel-profile .novel-x{top:auto;bottom:7%}
+.novel-profile section b{display:inline-block;width:2em;color:#8eefb7}
+.arkham-dossier .archive-mark,.arkham-dossier .rail-note,.arkham-dossier .case-progress{display:none}
+.journal-summary{color:white;text-align:center;font:500 clamp(16px,1.25vw,24px)/1.23 Novel;padding:1em}
+.journal-summary h2{font:500 clamp(24px,2.2vw,46px)/1.12 NovelSC}
+.journal-summary label{display:block;text-align:left;margin:1em 0}
+.journal-summary input{width:18px;height:18px;accent-color:#3d9a71}
+.journal-summary label:has(:checked){opacity:.55;text-decoration:line-through}
+.arkham-dossier .dossier-body{animation:reveal-sheet .25s ease}
+@media(min-width:901px){
+ .arkham-dossier{display:grid;grid-template-columns:47% 53%;gap:0;width:min(97vw,143vh);height:min(65vw,95vh);max-height:95vh;padding:0 5% 0 6%;background:url('/assets/novel/book.png') center/100% 100% no-repeat;box-shadow:none;overflow:visible;animation:emerge .36s ease}
+ .arkham-dossier::before,.arkham-dossier::after,.arkham-dossier .dossier-content:before{display:none}
+ .arkham-dossier .dossier-rail{position:static;justify-content:center;padding:0;min-height:0}
+ .journal-summary{max-height:82%;overflow:auto;padding-right:12%}
+ .arkham-dossier .dossier-tabs{position:absolute;inset:3% 7% auto 51%;display:flex;flex-direction:row;gap:0;z-index:5}
+ .arkham-dossier .dossier-tab{flex:1;justify-content:center;min-width:0;display:flex;background:#1a3630;color:#e1e6dc;min-height:0;height:5vh;padding:0;font:600 clamp(14px,1.22vw,23px) Novel}
+ .arkham-dossier .dossier-tab span{font:inherit;letter-spacing:0;text-shadow:none}
+ .arkham-dossier .dossier-tab.is-active{background:#e7dcc0;color:#192d22}
+ .arkham-dossier .dossier-tab svg,.arkham-dossier .dossier-tab small{display:none}
+ .arkham-dossier .dossier-content{grid-column:2;min-height:0;margin:17% 0 9% 9%;padding:1.4vw;overflow:auto;background:none}
+ .arkham-dossier .dossier-header{display:flex;justify-content:space-between}
+ .arkham-dossier .dossier-header>div{max-width:85%}
+ .arkham-dossier .clues-layout{display:block}
+ .arkham-dossier .clue-list{display:flex;overflow:auto;max-height:160px}
+ .arkham-dossier .clue-row{flex:0 0 80%}
+ .arkham-dossier .clue-detail{display:block;padding:12px}
+ .arkham-dossier .clue-image-wrap{display:none}
+ .arkham-dossier .case-workbench{display:flex;flex-direction:column}
+}
+.conclude-prompt{position:fixed;z-index:41;left:50%;top:50%;transform:translate(-50%,-50%);width:min(760px,97vw);padding:clamp(54px,6vw,98px) 12%;box-sizing:border-box;text-align:center;background:url('/assets/novel/confirm.png') center/100% 100%;animation:breathe-in .22s}
+.conclude-prompt{padding-inline:min(13vw,114px)}
+.conclude-prompt h2,.arkham-ui .case-close-head h2,.arkham-ui .vn-finale h2{margin:0;color:white;font:500 clamp(25px,3vw,50px)/1.12 NovelSC}
+.conclude-prompt p{font:600 clamp(17px,1.5vw,24px)/1.22 Novel;margin:.6em 0 1.3em}
+.arkham-ui.vn-answering .scene-glow{background:radial-gradient(ellipse at 50% 76%,#64984699,transparent 56%);opacity:.86;inset:0;mix-blend-mode:screen}
+.arkham-ui .vn-dock-close .case-close{display:flex;flex-direction:column;text-align:center;box-shadow:none;background:none;padding:0;gap:2.3vh;max-height:79vh;overflow:auto;animation:breathe-in .22s}
+.arkham-ui .case-close-questions{display:grid;gap:2.2vh;overflow:visible}
+.arkham-ui .case-q{font:500 clamp(16px,1.6vw,30px)/1.15 NovelSC;color:white;gap:1.8vh}
+.arkham-ui .case-q textarea{width:100%;height:clamp(58px,8.75vh,96px);font:500 clamp(17px,1.35vw,26px)/1.2 Novel;color:white;background:url('/assets/novel/field.png') center/100% 100%;border:0;box-shadow:none;padding:.6em 1.2em;resize:none}
+.arkham-ui .case-q textarea:focus{outline:none;filter:brightness(1.3)}
+.arkham-ui .case-q textarea::placeholder{color:#ffffff88}
+.arkham-ui .case-close-actions{justify-content:center;flex-wrap:wrap}
+.arkham-ui .case-close-actions .ghost{position:fixed;left:2vw;bottom:5vh;color:white;background:#07151399}
+.arkham-ui .vn-dock-close{transform:none;left:50%;margin-left:max(-26.5vw,-470px)}
+.arkham-ui .vn-dock:has(.vn-finale){inset:0;transform:none;width:100%;max-height:none;z-index:8}
+.arkham-ui .vn-finale{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;box-shadow:none;background:#11231d url('/assets/novel/won.png') center/cover;max-height:none;height:100%;padding:2vh 5vw;animation:breathe-in .6s}
+.arkham-ui .vn-finale.unsolved{background-image:url('/assets/novel/lost.png')}
+.arkham-ui .vn-finale .eyebrow{display:none}
+.arkham-ui .vn-finale h2{font-size:clamp(25px,3.9vh,46px)}
+.arkham-ui .vn-finale-text{width:min(92%,44vh);max-height:21vh;overflow:auto;color:white;font:600 clamp(17px,2.2vh,24px)/1.2 Novel;margin:2.5vh 0}
+.arkham-ui .vn-finale-score{color:#ffffffb0;font:500 clamp(15px,1.85vh,20px) Novel;margin:0 0 2.6vh}
+.check-panel.check-phase-ready,.arkham-check-veil .check-panel.check-phase-result{width:min(94vw,84vh);max-height:98dvh;overflow:visible;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2vh;background:none;color:white;border:0;box-shadow:none;text-align:center}
+.check-panel.check-phase-ready:before,.check-panel.check-phase-result:before{background:url('/assets/novel/orbit.png') center/contain no-repeat;inset:-15vh -40vw;pointer-events:none;mix-blend-mode:screen;animation:breathe-in .55s}
+.check-panel .check-body{display:flex;flex-direction:column;gap:0;min-height:0}
+.check-panel .check-header{text-align:center;padding:0}
+.check-panel .check-header h2{font:500 clamp(25px,3.5vh,42px) NovelSC;color:white}
+.check-panel .check-header p{font:600 clamp(17px,2.2vh,24px) Novel;max-height:13vh;overflow:auto;color:white}
+.check-panel .check-case,.check-panel .check-glow,.check-panel .dice-caption,.check-panel .eyebrow{display:none}
+.check-panel .check-facts{display:flex;flex-wrap:wrap;justify-content:center;gap:1em;padding:0;background:none;border:0}
+.check-panel .fact-line{display:grid;gap:0;padding:0;border:0;text-align:center}
+.check-panel .fact-line strong{font:600 clamp(18px,3vh,32px) Novel;color:#d6f3df}
+.check-panel .check-footer{display:flex;justify-content:center;border:none;margin:1vh 0 0;padding:0;flex-wrap:wrap}
+.check-panel .check-footer .quiet-button{color:white}
+.check-panel .roll-die{background:none;border:0;padding:0;cursor:pointer}
+.novel-die{display:grid;place-items:center;width:min(39vh,75vw);aspect-ratio:1.1;font:600 56px Novel}
+.novel-die canvas{width:100%!important;height:auto!important}
+.check-panel .check-result.is-visible{animation:emerge .35s 2.2s backwards;text-align:center}
+.check-panel .check-result.bad{color:#ff7575}
+.check-panel .check-result.ok,.check-panel .check-result.crit{color:#e4ffab}
+@media(max-width:900px){
+ .arkham-ui .vn-dock.interaction-dock,.arkham-ui .vn-dock-close{width:calc(100vw - 84px);left:10px;margin:0;transform:none;bottom:2vh;max-height:78dvh;overflow:auto}
+ .arkham-ui .vn-dock-close .case-close{overflow:auto;max-height:75dvh}
+ .arkham-ui .case-close-actions .ghost{position:static}
+ .arkham-ui .vn-bust-wrap.left,.arkham-ui .vn-bust-wrap.right{display:block;width:53%;height:60%;top:10vh}
+ .arkham-ui .vn-bust-wrap.left{left:0}
+ .arkham-ui .vn-bust-wrap.right{right:0}
+ .arkham-ui .vn-bust.right{display:block}
+ .novel-tools{right:1vw;bottom:28%;--size:50px}
+ .novel-meters{right:1vw;width:64px}
+ .novel-profile{display:block;overflow:auto;padding:5vh 6vw}
+ .novel-profile img{position:static;height:45vh;width:100%}
+ .novel-profile section{max-height:none;padding:1em}
+ .novel-profile .novel-x{position:fixed;top:1vh}
+ .novel-profile .novel-meters{position:static;width:60%;margin:1em auto}
+ .arkham-dossier .dossier-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:1px}
+ .arkham-dossier .dossier-tab{display:flex;justify-content:center;padding:3px}
+ .arkham-dossier .dossier-tab :is(svg,small){display:none}
+ .arkham-dossier .dossier-rail{min-height:fit-content}
+ .journal-summary{max-height:32vh;overflow:auto}
+ .check-panel .check-facts{gap:5px}
+ .check-panel .fact-line{font-size:14px}
+}
+html.still :is(.arkham-ui,.novel-profile,.arkham-dossier,.check-panel) *{animation:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce){.novel-profile,.novel-profile *,.arkham-ui *,.arkham-dossier,.arkham-dossier *,.conclude-prompt,.check-panel *{animation:none!important;transition:none!important}}
+
+.arkham-dossier[data-state=open]{animation:emerge .36s both}
+.arkham-dossier[data-state=closed]{animation:emerge .24s reverse both}
+.novel-profile[data-state=closed]{animation:breathe-in .43s reverse both}
+.novel-profile[data-state=closed] section{animation:reveal-sheet .33s reverse both}
+.novel-profile[data-state=closed] img{animation:emerge .43s reverse both}
+html.still :is(.novel-profile,.arkham-dossier,.check-panel,.conclude-prompt){animation:none!important}
+.arkham-ui .vn-dock-close:has(.error) .case-close{max-height:65dvh}
+.arkham-ui .vn-dock-close .error{background:#301d1d;color:white;padding:8px}

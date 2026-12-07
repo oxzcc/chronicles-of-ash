@@ -1,7 +1,8 @@
 "use client";
 
+import "./entrance.css";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   abilityMod, CHOSEN_SKILLS, classKeys, finalStats, POINT_BUY_BUDGET, POINT_BUY_COST, pointsSpent, raceKeys, sanityMaxFor,
   skillNames, STATS, STAT_KEYS, validateDraft,
@@ -155,8 +156,44 @@ export default function NewHero() {
     setBusy("");
   }
 
+  const creator = useRef<HTMLIFrameElement>(null);
+  const [studio, setStudio] = useState<string>();
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get("world") !== "arkham" || params.has("classic")) { setStudio(""); return; }
+    const motion = localStorage.getItem("arkham-motion") === "off" ? "off" : "on";
+    setStudio("/assets/novel/creator/index.html?motion=" + motion);
+    let pending = false;
+    async function receive(event: MessageEvent) {
+      const frame = creator.current?.contentWindow;
+      if (!frame || event.source !== frame || event.origin !== location.origin || event.data?.type !== "create-arkham" || pending) return;
+      const { draft, portraitId } = event.data;
+      const reply = (data: object) => frame.postMessage(data, location.origin);
+      pending = true;
+      try {
+        const errors = validateDraft(getWorld("arkham").rules, draft);
+        if (errors.length) throw Error(errors.join(" "));
+        let id = "", failure = "";
+        await streamSse<CreateStreamEvent>("/api/campaigns", { draft, portraitId }, e => {
+          if (e.type === "progress") reply(e);
+          else if (e.type === "done") id = e.id;
+          else failure = e.message;
+        });
+        if (!id) throw Error(failure || "Не удалось создать дело.");
+        router.replace("/play/" + id);
+      } catch (error) {
+        pending = false;
+        reply({ type: "error", message: (error as Error).message });
+      }
+    }
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [router]);
+  if (studio === undefined) return <main aria-busy="true" />;
+  if (studio) return <iframe ref={creator} title="Создание героя" src={studio} style={{position:"fixed",inset:0,width:"100%",height:"100%",border:0}} />;
   return (
-    <main className="wrap">
+    <main className="wrap new-hero">
+      <button type="button" className="btn ghost" disabled={!!busy} onClick={() => router.push("/")}>← Назад</button>
       <h1>Новый герой</h1>
 
       <div className="section">

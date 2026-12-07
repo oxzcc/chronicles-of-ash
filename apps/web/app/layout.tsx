@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import "./globals.css";
 import "./arkham.css";
+import "./novel.css";
+import "./reference.css";
 
 export const metadata = {
   title: "Таинственные дела в Аркхэме",

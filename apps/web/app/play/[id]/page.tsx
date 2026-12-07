@@ -1,15 +1,17 @@
 "use client";
 
+import { CaseRoll } from "@/components/arkham-check";
 import Link from "next/link";
 import { use, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { CASE_HUB_ID, emotionAt, heroMood, locationById, locationTypeName, matchName, type CheckResult, type CombatEvent, type CombatMove, type CombatState, type LocationType } from "@ash/engine";
 import { worldOf } from "@ash/worlds";
-import { api, sleep, streamTurn, type Beat, type CampaignView, type SceneView, type Suggestion, type TurnEffect, type TurnView } from "@/lib/client";
+import { api, sleep, streamTurn, type Beat, type CampaignView, type SceneView, type Suggestion, type TurnEffect, type TurnStreamEvent, type TurnView } from "@/lib/client";
 import { CheckDialog, CombatPanel, Dice, diceFromCheck, diceFromCombat, Entry, Quest, Sheet, Suggestions, WorldMap, type DiceView } from "@/components/game";
 import { ArkhamTextFrame, BeatText, beatsOf, Bust, Drawer, heroBeat, Icon, Pips, playerKinds, TextFrame, type Mark, type Shown } from "@/components/vn";
 import { CaseFinale, CloseCase, CloseCaseConfirm, Directory, Newspaper, People, StreetHub } from "@/components/case";
 import { ArkhamDossier, type DossierTab } from "@/components/arkham-dossier";
-import { ArkhamSigil } from "@/components/arkham-sigil";
+import { OfficeLight } from "@/components/novel-art";
+import { Profile, SceneTools } from "@/components/novel";
 
 type Input =
   | { kind: "start" }
@@ -95,11 +97,21 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const [batch, setBatch] = useState<TurnView[]>([]);
   const [cursor, setCursor] = useState(0);
   const [dice, setDice] = useState<DiceView | null>(null);
+  const [resolved, setResolved] = useState<CheckResult | null>(null);
+  const finishCheck = useRef<() => void>(() => {});
   const [asking, setAsking] = useState<{ index: number; s: Suggestion & { check: { skill: string; dc: number } } } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [checks, setChecks] = useState<Record<string,boolean>>({});
   const [dossierTab, setDossierTab] = useState<DossierTab>("clues");
   const [selectedClue, setSelectedClue] = useState("");
   const sceneRef = useRef<HTMLDivElement>(null);
+  // JournalScreen uses one coordinate space, including the dialogs rendered in portals.
+  useEffect(() => {
+    const fit = () => document.documentElement.style.setProperty("--novel-scale", String(Math.min(innerWidth / 1920, innerHeight / 1088)));
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
   /** Куда навести панель: id улики в досье или места в справочнике (клик по подсвеченной находке). */
   const [focus, setFocus] = useState<string | null>(null);
   useEffect(() => {
@@ -113,6 +125,18 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const [error, setError] = useState("");
   const busy = live !== null || preparingClose;
   const started = useRef(false);
+  const [tools, setTools] = useState(false);
+  useEffect(() => {
+    document.documentElement.classList.toggle("still", localStorage.getItem("arkham-motion") === "off");
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (panel === "hero" || panel === "quest") return;
+      else if (tools) setTools(false);
+      else if (!panel && !busy && (closing === "confirm" || closing === "answers")) setClosing(null);
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [closing, tools, panel, busy]);
   const diceQueue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
@@ -134,7 +158,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const showDice = (d: DiceView) => {
     diceQueue.current = diceQueue.current.then(async () => {
       setDice(d);
-      await sleep(1600);
+      await sleep(view?.campaign.case ? 4450 : 1600);
       setDice(null);
     });
   };
@@ -161,13 +185,16 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       let succeeded = false;
       setError("");
       setPanel(null);
-      setCursor(0);
+      const manualCheck = !!view?.campaign.case && input.kind === "choice" && !!asking;
+      if (!manualCheck) setCursor(0);
       // Начало и переход: заставка сразу, ещё до ответа сервера.
       const dest = input.kind === "travel" ? input.to : input.kind === "leave" ? CASE_HUB_ID : input.kind === "start" ? view?.campaign.current : undefined;
       const loc = dest && view ? locationById(view.campaign, dest) : undefined;
       setEnter(loc ? { to: loc.id, name: loc.name, type: loc.type, phase: "title", imageId: null } : null);
-      setLive({ label, kind: input.kind, beats: [], waiting: waitingLabel(input.kind), rolls: [], combatEvents: [] });
-      await streamTurn(`/api/campaigns/${id}/turn`, input, (e) => {
+      const begin = () => setLive({ label, kind: input.kind, beats: [], waiting: waitingLabel(input.kind), rolls: [], combatEvents: [] });
+      if (!manualCheck) begin();
+      const pending: TurnStreamEvent[] = [];
+      const apply: Parameters<typeof streamTurn>[2] = (e) => {
         if (e.type === "beats") setLive((l) => l && { ...l, beats: e.beats });
         else if (e.type === "arrive") {
           // Переход по рассказу (мастер довёл героя до другого места посреди хода): без заставки — сразу новая сцена.
@@ -176,7 +203,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           if (img) setView((v) => v && { ...v, scene: { ...v.scene, locations: { ...v.scene.locations, [e.location]: img } } });
         }
         else if (e.type === "roll") {
-          showDice(diceFromCheck(e.roll));
+          if (!view?.campaign.case) showDice(diceFromCheck(e.roll));
           setLive((l) => l && { ...l, rolls: [...l.rolls, e.roll] });
         } else if (e.type === "combat") {
           const d = e.events.find((x) => x.dice)?.dice;
@@ -193,15 +220,39 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           setError(e.message);
           setEnter(null);
         }
+      };
+      let holding = manualCheck;
+      const resume = () => {
+        if (!holding) return;
+        holding = false;
+        setAsking(null);
+        setCursor(0);
+        begin();
+        pending.splice(0).forEach(apply);
+      };
+      await streamTurn(`/api/campaigns/${id}/turn`, input, (e) => {
+        if (holding) pending.push(e);
+        else apply(e);
+        if (view?.campaign.case && e.type === "roll") {
+          diceQueue.current = diceQueue.current.then(async () => {
+            await new Promise<void>(done => {
+              finishCheck.current = done;
+              setResolved(e.roll);
+            });
+            setResolved(null);
+            resume();
+          });
+        }
       }).catch((err) => {
         setError((err as Error).message);
         setEnter(null);
       });
       await diceQueue.current;
+      resume();
       setLive(null);
       return succeeded;
     },
-    [id, live, view, waitingLabel],
+    [id, live, view, waitingLabel, asking],
   );
 
   const beginClosing = async () => {
@@ -353,7 +404,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   // Ответы и развязка — отдельная сцена в кабинете, а не панель поверх текущего диалога.
   const place = closureActive && office ? office : enter ? { name: enter.name, type: enter.type } : here;
   const sceneLocation = closureActive && office ? office.id : (enter?.to ?? w.current);
-  const bgUrl = scene?.locations[sceneLocation]?.url;
+  const bgUrl = scene?.locations[sceneLocation]?.url ?? (closureActive ? "/assets/novel/office.png" : undefined);
   const titleCard = !closureActive && enter?.phase === "title";
   const beat = beats[Math.min(cursor, beats.length - 1)];
   // Кадр героя: говорит он сам, на сцене остаётся собеседник — приглушённо, как при голосе рассказчика.
@@ -362,21 +413,28 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   // Лицо героя — по состоянию движка (ранен, на грани, срыв), если вариант уже нарисован.
   const mood = heroMood(c, w);
   const heroOver = mood ? scene?.heroMoods?.[mood] : undefined;
-  const heroFace = heroOver ?? scene?.hero?.url;
+  // The default portrait in the creator is a local illustration, without a generated image ID.
+  const card = ["detective", "journalist", "professor", "doctor", "veteran", "occultist"].indexOf(c.cls);
+  const portrait = scene?.hero?.url ?? (w.case && card >= 0 ? `/assets/novel/creator/assets/${card}${c.gender}.png` : undefined);
+  const heroFace = heroOver ?? portrait;
   // На сцене — тот, кто говорит; когда звучит голос рассказчика — последний собеседник, приглушённо.
   // При входе в локацию прежний собеседник остался позади: до выхода NPC сцена пуста, потом — тот, кто заговорит.
   const nextNpc = all.find((b) => b.speaker)?.speaker ?? null;
   const onStage = closureActive ? speakerName : enter ? (enter.phase === "open" ? (speakerName ?? nextNpc) : null) : (speakerName ?? (combat ? null : (w.npc?.name ?? null)));
   const stage = npcView(scene, onStage);
   // До первой реплики развязки остаётся задумчивый герой; затем на сцене только говорящие NPC.
-  const closingHero = closing === "answers" || (closing === "resolution" && !beat);
-  const role = speakerName && w.npc && matchName(speakerName, [w.npc.name]) === 0 ? w.npc.role : undefined;
+  const mentor = Object.values(scene?.npcs ?? {}).find(n => /Уэйкфилд/i.test(n.name));
+  const role = speakerName && w.npc && matchName(speakerName, [w.npc.name]) === 0
+    ? w.npc.role
+    : w.case?.people.find(person => speakerName && matchName(speakerName, [person.name]) === 0)?.role;
   const foe = combat ? foeOf(combat) : undefined;
   const foeImg = npcView(scene, foe?.name);
   const lastWithSuggestions = [...view.turns].reverse().find((t) => t.suggestions.length);
   const suggestions = !combat && lastWithSuggestions ? lastWithSuggestions.suggestions : [];
-  const showChoices = !busy && !enter && atEnd && !combat && !closureActive;
   const atHub = w.current === CASE_HUB_ID;
+  // Actions belong to the completed turn, independently of the segment being read.
+  const caseDialogue = !!w.case && !atHub && !combat && !closureActive;
+  const showChoices = !busy && !enter && (atEnd || caseDialogue) && !combat && !closureActive;
   const showHub = showChoices && !!w.case && atHub && !w.case.result;
   const finale = closing === "resolution" && !!w.case?.result && atEnd && !streaming && !live && !!beat && !beat.speaker && !beat.hero;
   const submit = () => text.trim() && send({ kind: "action", text: text.trim() }, text.trim());
@@ -401,7 +459,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   };
 
   const moveScene = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!w.case || event.pointerType === "touch" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (document.documentElement.classList.contains("still") || !w.case || event.pointerType === "touch" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) / bounds.width - 0.5) * -7;
     const y = ((event.clientY - bounds.top) / bounds.height - 0.5) * -4;
@@ -415,19 +473,21 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <div
-      className={`vn ${w.case ? "arkham-ui" : ""} ${closureActive ? "vn-closing" : ""} ${closing === "answers" ? "vn-answering" : ""}`}
+      className={`vn ${w.case ? "arkham-ui novel-stage" : ""} ${atHub ? "at-hub" : ""} ${closureActive ? "vn-closing" : ""} ${closing === "answers" ? "vn-answering" : ""}`}
       ref={sceneRef}
       onPointerMove={moveScene}
       onPointerLeave={resetScene}
     >
       {bgUrl ? <img className="vn-bg" key={bgUrl} src={bgUrl} alt="" /> : <div className="vn-bg vn-bg-empty" />}
       <div className="vn-shade" />
+      {closing === "answers" && <OfficeLight />}
       {w.case && <><div className="scene-fog" aria-hidden="true" /><div className="scene-glow" aria-hidden="true" /><div className="scene-vignette" aria-hidden="true" /><div className="scene-grime" aria-hidden="true" /></>}
-      {titleCard ? null : closureActive ? (
-        closingHero ? (
-          <Bust url={scene?.hero?.url} over={scene?.heroMoods?.thinking} name={c.name} side="left" />
+      {w.case && !titleCard && !finale && !combat && <Bust url={portrait} dim={!!speakerName && closing !== "answers"} over={closing === "answers" ? scene?.heroMoods?.thinking : heroOver} name={c.name} side="right" />}
+      {titleCard || finale ? null : closureActive ? (
+        closing === "answers" || !onStage ? (
+          <Bust url={mentor?.url ?? "/assets/novel/mentor.webp"} name="Доктор Уэйкфилд" side="left" />
         ) : (
-          onStage && <StageBust name={onStage} sceneLocation={sceneLocation} beats={all} index={cursor} stage={stage} />
+          <StageBust name={onStage} sceneLocation={sceneLocation} beats={all} index={cursor} stage={stage} />
         )
       ) : combat ? (
         <>
@@ -439,31 +499,19 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       )}
 
       {w.case ? (
-        <header className="vn-hud arkham-header">
-          <div className="world-mark">
-            <ArkhamSigil className="world-sigil" />
-            <div><strong>Аркхэм</strong><span>Таинственные дела</span></div>
-          </div>
-          <nav className="main-nav" aria-label="Игровые разделы">
-            <button type="button" className={panel === null ? "is-active" : ""} onClick={() => setPanel(null)}><span>01</span> Сцена</button>
-            <button type="button" className={panel === "quest" ? "is-active" : ""} onClick={() => setPanel("quest")}><span>02</span> Досье <sup>{twoDigits(w.case.clues.length)}</sup></button>
-          </nav>
-          <div className="arkham-hud-right">
-            <nav className="vn-tools arkham-tools" aria-label="Материалы и переходы">
-              <button className="vn-icon" onClick={() => setPanel("paper")} aria-label="Газета">{Icon.newspaper}</button>
-              <button className="vn-icon" onClick={() => setPanel("directory")} aria-label="Справочник" disabled={!!combat}>{Icon.directory}</button>
-              <button className="vn-icon" onClick={() => setPanel("map")} aria-label="Карта" disabled={!!combat}>{Icon.map}</button>
-              <Link className="vn-icon" href="/" aria-label="Главный экран">{Icon.home}</Link>
-            </nav>
-            <button className={`sanity ${hurt("sanity") ? "hurt" : ""}`} onClick={() => setPanel("hero")} aria-label={`Лист героя. Рассудок: ${c.sanity ?? 0} из ${c.sanityMax ?? 0}`}>
-              <svg viewBox="0 0 74 74" aria-hidden="true">
-                <circle className="sanity-fracture" cx="37" cy="37" r="32" pathLength="100" />
-                <circle className="sanity-value-ring" cx="37" cy="37" r="27" pathLength="100" style={{ strokeDasharray: `${c.sanityMax ? (100 * (c.sanity ?? 0)) / c.sanityMax : 0} 100` }} />
-              </svg>
-              <span className="sanity-core"><strong>{c.sanity ?? "—"}</strong><span>Рассудок</span></span>
-            </button>
-          </div>
-        </header>
+        !finale && <>
+          <div className="room-name">{place.name}</div>
+          <SceneTools c={c} tools={tools} toggle={() => setTools(!tools)}
+            open={target => {
+              setTools(false);
+              if (target === "quest" && closureActive) {
+                if (closing !== "answers" || busy) return;
+                setClosing(null);
+              }
+              setPanel(target);
+            }}
+            locked={closureActive || busy || !!combat} />
+        </>
       ) : (
         <header className="vn-hud">
           <div className="vn-place">
@@ -489,16 +537,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           </div>
         </header>
       )}
-      {w.case && !closureActive && (
-        <section className="case-caption" aria-label="Текущее дело">
-          <span className="case-kicker"><i aria-hidden="true" /> Расследование · {w.case.visits}/{w.case.limit}</span>
-          <h1>{w.questTitle}</h1>
-          <p>{Icon.map} {place.name}</p>
-          <time>{locationTypeName(R, place.type)}</time>
-        </section>
-      )}
-
-      <section className={`vn-dock ${w.case && !closureActive ? "interaction-dock" : ""} ${closing === "answers" ? "vn-dock-close" : ""}`} hidden={titleCard}>
+      <section data-speech-only={!!beat && !showChoices && !finale && !combat && closing !== "answers"} className={`vn-dock ${w.case && !closureActive ? "interaction-dock" : ""} ${closing === "answers" ? "vn-dock-close" : ""}`} hidden={titleCard}>
         {closing === "answers" && w.case ? (
           <CloseCase c={w.case} busy={busy} answers={closeAnswers} onChange={setCloseAnswers} onSubmit={submitClose} onCancel={() => { setClosing(null); setError(""); }} />
         ) : finale && w.case?.result && beat ? (
@@ -507,6 +546,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           <>
             {(beat || streaming) && (w.case ? (
               <ArkhamTextFrame
+                key={cursor}
                 speaker={heroLine ? c.name : speakerName}
                 role={heroLine ? undefined : role}
                 hero={heroLine}
@@ -535,7 +575,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
                 )}
               </TextFrame>
             ))}
-            {closing !== "answers" && <Pips total={beats.length} at={cursor} />}
+            {closing !== "answers" && <Pips total={beats.length} at={cursor}
+              onSelect={caseDialogue ? setCursor : undefined}
+            />}
           </>
         )}
         {error && <p className="error small">{error}</p>}
@@ -550,19 +592,15 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         {showHub && (
           <StreetHub w={w} busy={busy} onTravel={(to) => send({ kind: "travel", to }, `Путь в «${locationById(w, to)?.name}»`)} />
         )}
-        {showChoices && w.case && !atHub && !w.case.result && (
-          <button className="btn ghost vn-leave" onClick={() => send({ kind: "leave" }, "Выхожу на улицу")}>
-            Выйти на улицу
-          </button>
-        )}
         {showChoices && !atHub && (
           <div className="vn-choices">
-            {suggestions.length > 0 && (
+            {(suggestions.length > 0 || (w.case && !w.case.result)) && (
               <Suggestions
                 items={suggestions}
                 c={c}
                 disabled={busy}
                 material={!!w.case}
+                onLeave={w.case && !w.case.result ? () => send({ kind: "leave" }, "Выхожу на улицу") : undefined}
                 onPick={(index) => {
                   const s = suggestions[index]!;
                   // «Предъявить» — свой ход: уличит ли улика собеседника, решает игра.
@@ -582,9 +620,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
               <label htmlFor="free" className="sr-only">
                 Свой вариант
               </label>
-              <input id="free" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} placeholder="Или напиши, что делаешь сам…" autoComplete="off" />
+              <input id="free" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} placeholder={w.case ? "Напишите свой вариант ответа" : "Или напиши, что делаешь сам…"} autoComplete="off" />
               <button className={w.case ? "texture-button primary" : "btn"} disabled={!text.trim()}>
-                Действовать
+                {w.case ? "Отправить" : "Действовать"}
               </button>
             </form>
           </div>
@@ -617,12 +655,15 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           ))}
         </Drawer>
       )}
-      {panel === "quest" && (w.case ? (
+      {w.case ? (
         <ArkhamDossier
-          open
+          portraitFor={name => npcView(scene, name)?.url}
+          onTravel={to => { setPanel(null); send({kind:"travel", to}, `Путь в «${locationById(w,to)?.name}»`); }}
+          open={panel === "quest"}
           onOpenChange={(open) => { if (!open) setPanel(null); }}
           w={w}
           busy={busy}
+          checks={checks} onCheck={(key,done) => setChecks(prev => ({...prev,[key]:done}))}
           selectedClue={selectedClue}
           onSelectClue={setSelectedClue}
           tab={dossierTab}
@@ -635,13 +676,13 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           onReconstruct={(t) => send({ kind: "reconstruct", text: t }, `Реконструкция: ${t}`)}
           onCloseCase={() => { setPanel(null); setClosing("confirm"); }}
         />
-      ) : (
+      ) : panel === "quest" && (
         <Drawer title="Журнал" onClose={() => setPanel(null)}>
           <Quest w={w} doneText={worldOf(c).ui.questDone} />
           <People w={w} focus={focus} title="Знакомые" />
           <p className="small muted" style={{ marginTop: 12 }}>{w.hook}</p>
         </Drawer>
-      ))}
+      )}
       {panel === "paper" && w.case && (
         <Drawer title="Газета" onClose={() => setPanel(null)}>
           <Newspaper c={w.case} />
@@ -669,7 +710,8 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           />
         </Drawer>
       )}
-      {panel === "hero" && (
+      {w.case && <Profile open={panel === "hero"} c={c} portrait={heroFace} cost={view.costUsd} turns={view.turnNo} close={() => setPanel(null)} />}
+      {panel === "hero" && !w.case && (
         <Drawer title="Герой" onClose={() => setPanel(null)}>
           {scene?.hero?.url && <img className="vn-sheet-portrait" src={scene.hero.url} alt={c.name} />}
           <Sheet c={c} />
@@ -683,9 +725,15 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         </Drawer>
       )}
 
-      {closing === "confirm" && <CloseCaseConfirm busy={preparingClose} onConfirm={beginClosing} onCancel={() => setClosing(null)} />}
+      {closing === "confirm" && <CloseCaseConfirm busy={preparingClose} onConfirm={beginClosing} onCancel={() => { setClosing(null); setPanel("quest"); }} />}
 
-      {asking && (
+      {w.case && (asking || resolved) && (
+        <CaseRoll character={c} choice={asking?.s} roll={resolved}
+          cancel={() => setAsking(null)}
+          submit={() => { if (asking) void send({kind:"choice",index:asking.index},asking.s.text); }}
+          finish={() => finishCheck.current()} />
+      )}
+      {!w.case && asking && (
         <CheckDialog
           s={asking.s}
           c={c}

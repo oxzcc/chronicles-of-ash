@@ -2,21 +2,23 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { BookOpen, MessageSquare, Users, X } from "lucide-react";
-import { useState } from "react";
+import { useState, useRef, useLayoutEffect } from "react";
 import { attitudeWord, locationById, sameName, type PublicCampaign } from "@ash/engine";
+import { Book0, Book1, Book2, Book3 } from "./novel-art";
 import { CaseResultView } from "./case";
 
-export type DossierTab = "clues" | "testimony" | "people";
+export type DossierTab = "clues" | "testimony" | "people" | "places";
 
 const placeName = (w: PublicCampaign, id: string) => locationById(w, id)?.name ?? "Запись следователя";
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** Досье Аркхэма: только уже найденные улики, услышанные показания и известные люди. */
 export function ArkhamDossier({
-  open,
+  open, portraitFor, onTravel,
   onOpenChange,
   w,
   busy,
+  checks, onCheck,
   selectedClue,
   onSelectClue,
   tab,
@@ -27,9 +29,13 @@ export function ArkhamDossier({
   onPresent,
 }: {
   open: boolean;
+  portraitFor: (name:string) => string | null | undefined;
+  onTravel: (id:string) => void;
   onOpenChange: (open: boolean) => void;
   w: PublicCampaign;
   busy: boolean;
+  checks: Record<string, boolean>;
+  onCheck: (id: string, done: boolean) => void;
   selectedClue: string;
   onSelectClue: (id: string) => void;
   tab: DossierTab;
@@ -40,9 +46,10 @@ export function ArkhamDossier({
   onPresent: (clueId: string) => void;
 }) {
   const c = w.case!;
+  const Book = {clues:Book0, testimony:Book1, people:Book2, places:Book3}[tab];
   const [version, setVersion] = useState("");
   const memories = [...(w.memory ?? [])].sort((a, b) => b.met - a.met);
-  const testimony = memories.flatMap((m) => m.told.map((text, index) => ({ ...m, text, key: `${m.name}-${index}` })));
+  const testimony = memories.filter(m => m.told.length);
   const people = [...c.people];
   for (const m of memories) {
     if (!people.some((p) => sameName(p.name, m.name))) people.push({ name: m.name, role: m.role, at: m.at });
@@ -52,14 +59,59 @@ export function ArkhamDossier({
     { id: "clues", label: "Улики", icon: BookOpen, count: c.clues.length },
     { id: "testimony", label: "Показания", icon: MessageSquare, count: testimony.length },
     { id: "people", label: "Люди", icon: Users, count: people.length },
+    { id: "places", label: "Места", icon: BookOpen, count: c.known.length },
   ];
+
+  const sheet = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLDivElement>(null);
+  const previous = useRef(tab);
+  const direction = tabs.findIndex(t => t.id === tab) - tabs.findIndex(t => t.id === previous.current);
+  useLayoutEffect(() => {
+    previous.current = tab;
+    if (!open) return;
+    const frame = requestAnimationFrame(() => {
+      const el = sheet.current;
+      if (!el) return;
+      el.scrollTop = el.querySelector<HTMLElement>("[data-selected=true]")?.offsetTop ?? 0;
+      refresh();
+    });
+    function refresh() {
+      const el = sheet.current, bar = thumb.current;
+      if (!el || !bar) return;
+      const ratio = el.clientHeight / el.scrollHeight;
+      bar.style.height = Math.max(6,ratio * 100) + "%";
+      bar.style.top = (100 - Math.max(6,ratio * 100)) * el.scrollTop / Math.max(1,el.scrollHeight-el.clientHeight) + "%";
+      bar.parentElement!.hidden = ratio >= 1;
+    }
+    const observer = new ResizeObserver(refresh);
+    let observed: HTMLDivElement | null = null;
+    const watch = requestAnimationFrame(() => {
+      observed = sheet.current;
+      if (sheet.current?.lastElementChild) observer.observe(sheet.current.lastElementChild);
+      sheet.current?.addEventListener("scroll",refresh);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(watch);
+      observer.disconnect();
+      observed?.removeEventListener("scroll", refresh);
+    };
+  },[open,tab,selectedClue]);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="arkham-overlay" />
+        <Dialog.Overlay className="arkham-overlay book-veil" />
         <Dialog.Content className={`arkham-dossier dossier-${tab}`}>
+          <div className="book-surface" />
+          <Book />
           <aside className="dossier-rail">
+            <section className="journal-summary">
+              <h2>{w.questTitle}</h2>
+              <p>{w.hook}</p>
+              <div className="objective-list">{w.objectives.map(o => <label key={o.id}><input type="checkbox" checked={checks[o.id] ?? !!o.done} onChange={e => onCheck(o.id,e.target.checked)} /><span>{o.text}</span></label>)}</div>
+              {!c.result && <button className="novel-paper" disabled={busy} onClick={onCloseCase}>Раскрыть дело</button>}
+            </section>
             <div className="archive-mark">
               <span>Архив расследования</span>
               <strong>{two(c.visits)}</strong>
@@ -72,6 +124,14 @@ export function ArkhamDossier({
                   key={id}
                   className={`dossier-tab ${tab === id ? "is-active" : ""}`}
                   onClick={() => onTabChange(id)}
+                  onKeyDown={event => {
+                    const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+                    if (!delta) return;
+                    event.preventDefault();
+                    const index = (tabs.findIndex(t=>t.id===id)+delta+tabs.length)%tabs.length;
+                    onTabChange(tabs[index]!.id);
+                    event.currentTarget.parentElement?.querySelectorAll("button")[index]?.focus();
+                  }}
                   aria-pressed={tab === id}
                 >
                   <TabIcon size={17} strokeWidth={1.35} aria-hidden="true" />
@@ -83,7 +143,20 @@ export function ArkhamDossier({
             <p className="rail-note">Всё, что нельзя<br />оставить без внимания</p>
           </aside>
 
-          <div className="dossier-content">
+          <div className="book-scroll" hidden onPointerDown={e=>{
+            const el = sheet.current;
+            if (!el) return;
+            const bar = e.currentTarget;
+            bar.setPointerCapture(e.pointerId);
+            const r = bar.getBoundingClientRect();
+            const h = thumb.current!.getBoundingClientRect();
+            const offset = e.clientY >= h.top && e.clientY <= h.bottom ? e.clientY-h.top : h.height/2;
+            const move = (event:PointerEvent) => {el.scrollTop=(event.clientY-r.top-offset)/Math.max(1,r.height-h.height)*(el.scrollHeight-el.clientHeight);};
+            bar.onpointermove=move;
+            bar.onlostpointercapture=()=>{bar.onpointermove=null;};
+            move(e.nativeEvent);
+          }}><div ref={thumb}/></div>
+          <div className="dossier-content" ref={sheet} tabIndex={0}>
             <header className="dossier-header">
               <div>
                 <span className="eyebrow">Материалы дела · визит {c.visits} из {c.limit}</span>
@@ -96,46 +169,29 @@ export function ArkhamDossier({
             </header>
             <div className="paper-divider" aria-hidden="true" />
 
-            <div className="dossier-body">
+            <div className="dossier-body" key={tab} data-direction={direction < 0 ? "back" : direction > 0 ? "forward" : "open"}>
+              {tab === "places" && <section className="address-list">
+                {c.known.map(id => <article key={id}>
+                  <div><strong>{placeName(w,id)}</strong>
+                    {people.filter(p=>p.at===id).map(p=><p key={p.name}>{p.name} — {p.role}</p>)}
+                  </div>
+                  <button disabled={busy || !!c.result || id === w.current || !!w.combat} onClick={()=>onTravel(id)}>{id === w.current ? "Вы здесь" : "Перейти"}</button>
+                </article>)}
+                {!c.known.length && <p>Пока нет известных адресов.</p>}
+              </section>}
               {tab === "clues" && (
                 <>
                   {selected ? (
-                    <div className="clues-layout">
-                      <div className="clue-list" aria-label="Найденные улики">
-                        {c.clues.map((clue, index) => (
-                          <button
-                            type="button"
-                            key={clue.id}
-                            className={`clue-row ${selected.id === clue.id ? "is-selected" : ""}`}
-                            onClick={() => onSelectClue(clue.id)}
-                            aria-pressed={selected.id === clue.id}
-                          >
-                            <span className="clue-number">{two(index + 1)}</span>
-                            <span>
-                              <strong>{clue.title || (clue.requires ? "Вывод следователя" : "Найденная улика")}</strong>
-                              <small>{clue.requires ? "Реконструкция" : placeName(w, clue.at)}</small>
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                      <article className="clue-detail" key={selected.id}>
-                        <div className={`clue-image-wrap evidence-record ${selected.requires ? "is-deduction" : ""}`}>
-                          <span className="evidence-index">{two(c.clues.findIndex((x) => x.id === selected.id) + 1)}</span>
-                          <i className="evidence-clip" aria-hidden="true" />
-                          <span>{selected.requires ? "Вывод" : "Улика"}</span>
-                        </div>
-                        <div className="clue-copy">
-                          <span className="eyebrow">{selected.requires ? "Сложено из находок" : "Материальная находка"}</span>
-                          <h3>{selected.title || "Запись в досье"}</h3>
-                          <p>{selected.text}</p>
-                          <span className="clue-place">{selected.requires ? `Основано на ${selected.requires.length} уликах` : placeName(w, selected.at)}</span>
-                          {w.npc && !selected.requires && !c.result && (
-                            <button className="texture-button clue-present" disabled={busy} onClick={() => onPresent(selected.id)}>
-                              Показать: {w.npc.name}
-                            </button>
+                    <div className="evidence-list">
+                      {c.clues.map(clue => (
+                        <article key={clue.id} data-selected={clue.id === selectedClue}>
+                          <span>{clue.requires ? "Реконструкция" : placeName(w, clue.at)}</span>
+                          <p><strong>{clue.title || "Запись в досье"}</strong>. {clue.text}</p>
+                          {w.npc && !clue.requires && !c.result && (
+                            <button onClick={() => { onSelectClue(clue.id); onPresent(clue.id); }} disabled={busy}>Показать: {w.npc.name}</button>
                           )}
-                        </div>
-                      </article>
+                        </article>
+                      ))}
                     </div>
                   ) : (
                     <div className="dossier-empty">
@@ -165,7 +221,7 @@ export function ArkhamDossier({
                         <button className="quiet-button" disabled={busy || c.canDeduce === 0 || version.trim().length < 10} onClick={() => onReconstruct(version.trim())}>
                           Записать вывод
                         </button>
-                        <button className="texture-button" disabled={busy} onClick={onCloseCase}>Закрыть дело…</button>
+
                       </div>
                     </section>
                   )}
@@ -174,13 +230,12 @@ export function ArkhamDossier({
 
               {tab === "testimony" && (
                 <div className="testimony-view">
-                  <span className="eyebrow">Записано со слов</span>
-                  {testimony.length ? testimony.map((m, index) => (
-                    <blockquote key={m.key} className={focus && sameName(m.name, focus) ? "is-focused" : ""}>
-                      <span className="testimony-status">{index === 0 ? "Последняя запись" : attitudeWord(m.attitude)}</span>
-                      <p>«{m.text}»</p>
-                      <footer>{m.name}{m.role ? ` · ${m.role}` : ""}</footer>
-                    </blockquote>
+                  {testimony.length ? testimony.map(m => (
+                    <article key={m.name} data-selected={!!focus && sameName(m.name,focus)}>
+                      <strong>{m.name}</strong>
+                      <small>{m.role} · {attitudeWord(m.attitude)}</small>
+                      <ul>{m.told.map((line,i)=><li key={i}>{line}</li>)}</ul>
+                    </article>
                   )) : (
                     <p className="dossier-empty-line">Показаний пока нет. Слова собеседников, которые могут пригодиться расследованию, будут записаны здесь.</p>
                   )}
@@ -189,16 +244,14 @@ export function ArkhamDossier({
 
               {tab === "people" && (
                 <div className="people-view">
-                  <span className="eyebrow">Связанные с делом</span>
-                  {people.length ? people.map((person, index) => {
-                    const memory = memories.find((m) => sameName(m.name, person.name));
-                    return (
-                      <div className={`person-line ${focus && sameName(person.name, focus) ? "is-focused" : ""}`} key={person.name}>
-                        <span>{two(index + 1)}</span>
-                        <div><strong>{person.name}</strong><small>{person.role} · {placeName(w, person.at)}</small></div>
-                        <em>{memory ? `${attitudeWord(memory.attitude)} · встреча записана` : "Пока не опрошен"}</em>
-                      </div>
-                    );
+                  {people.length ? people.map(person => {
+                    const portrait = portraitFor(person.name);
+                    const memory = memories.find(m => sameName(m.name,person.name));
+                    return <article key={person.name} data-selected={!!focus && sameName(person.name,focus)}>
+                      <div className="book-photo">{portrait ? <img alt="" src={portrait}/> : <Users size={48}/>}</div>
+                      <strong>{person.name}</strong><small>{person.role}</small>
+                      <small>{memory ? attitudeWord(memory.attitude) : "Пока не опрошен"}</small>
+                    </article>;
                   }) : <p className="dossier-empty-line">Известные участники дела появятся после знакомства или обнаружения их адресов.</p>}
                 </div>
               )}

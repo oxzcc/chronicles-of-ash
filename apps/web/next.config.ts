@@ -9,6 +9,7 @@ try {
 }
 
 const config: NextConfig = {
+  devIndicators: false,
   // Пакеты монорепозитория — исходники на TypeScript, Next собирает их сам.
   transpilePackages: ["@ash/engine", "@ash/worlds", "@ash/llm", "@ash/db", "@ash/game", "@ash/images"],
   serverExternalPackages: ["pg", "sharp"],

@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { getWorld } from "@ash/worlds";
+import { useEffect, useRef, useState } from "react";
+import "./menu.css";
 import { api } from "@/lib/client";
 
-const arkham = getWorld("arkham");
+
 const MOTION_KEY = "arkham-motion";
 
 interface Item {
@@ -18,6 +18,8 @@ interface Item {
 }
 
 export default function Home() {
+  const archive = useRef<HTMLDialogElement>(null);
+  const records = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<Item[] | null>(null);
   const [llm, setLlm] = useState("");
   const [error, setError] = useState("");
@@ -47,35 +49,43 @@ export default function Home() {
   };
 
   return (
-    <main className="wrap home-arkham">
-      <div className="home-kicker">Аркхэм · 1926</div>
-      <h1 className="hero-title">{arkham.title}</h1>
-      <p className="home-tagline">{arkham.tagline}. Каждая встреча — разговор, выбор и последствия.</p>
-      {llm === "fake" && <p className="small muted">Режим разработки: отвечает фейковая модель (нет ключа OpenRouter).</p>}
-      <div className="home-actions">
-        <Link href="/new?world=arkham" className="btn">Начать новое дело</Link>
-        <button className="btn ghost" onClick={() => setSettings(true)}>Настройки</button>
-      </div>
-      {error && <p className="error">{error}</p>}
-      {items && items.length > 0 && (
-        <div className="list home-cases">
-          <h2>Продолжить дело</h2>
-          {items.map((c) => (
-            <Link key={c.id} href={`/play/${c.id}`}>
-              <div className="card">
-                <div style={{ fontSize: 19 }}>{c.title}</div>
-                <div className="small muted">
-                  Ходов: {c.turnNo} · {new Date(c.updatedAt).toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" })}
-                </div>
-              </div>
-            </Link>
-          ))}
+    <main className="library">
+      <section className="study" aria-label="Город Безумья">
+        <nav aria-label="Главное меню">
+          <Link href="/new?world=arkham">Новая игра</Link>
+          <button onClick={() => {
+            archive.current?.showModal();
+            records.current?.scrollTo(0, 0);
+          }}>Продолжить</button>
+          <button onClick={() => setSettings(true)}>Настройки</button>
+        </nav>
+      </section>
+      <dialog ref={archive} aria-label="Выбор дела" onClick={e => {
+        if (e.target === e.currentTarget) archive.current?.close();
+      }}>
+        <div className="archive" onClick={e => {
+          if (e.target === e.currentTarget) archive.current?.close();
+        }}>
+          {error ? <p role="alert">{error}</p> : !items ? <p>Загрузка дел…</p> :
+            !items.length ? <p>Сохранённых дел пока нет</p> :
+            <div className="records" ref={records}>
+              {items.map(c => (
+                <Link key={c.id} href={`/play/${c.id}`} prefetch={false} title={`${c.title} · ${c.hero}`}>
+                  <span>{c.title}</span>
+                  <time dateTime={c.updatedAt}>{new Date(c.updatedAt).toLocaleString("ru-RU", {
+                    dateStyle: "medium", timeStyle: "short"
+                  })}</time>
+                </Link>
+              ))}
+            </div>}
+          <button className="dismiss" aria-label="Закрыть" onClick={() => archive.current?.close()} />
         </div>
-      )}
+      </dialog>
       {settings && (
         <div className="settings-veil" onClick={() => setSettings(false)}>
           <section className="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title" onClick={(e) => e.stopPropagation()}>
             <h2 id="settings-title">Настройки</h2>
+            {llm === "fake" && <p className="small muted">Режим разработки. Ответы модели имитируются.</p>}
             <label className="settings-toggle">
               <input type="checkbox" checked={motion} onChange={(e) => changeMotion(e.target.checked)} />
               <span>Анимация интерфейса</span>

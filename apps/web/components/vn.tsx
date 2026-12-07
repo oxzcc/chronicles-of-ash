@@ -42,11 +42,12 @@ export function Silhouette({ side = "left", still }: { side?: "left" | "right"; 
  * Бюст говорящего: готовый портрет или силуэт. Тусклый, когда говорит рассказчик.
  * over — вариант лица (эмоция, состояние героя): тот же кадр поверх портрета, проявляется без мигания.
  */
-export function Bust({ url, over, name, side = "left", dim, failed }: { url: string | null | undefined; over?: string | null; name: string; side?: "left" | "right"; dim?: boolean; failed?: boolean }) {
+export function Bust({ url, over, name, side = "left", dim, failed, animation }: { url: string | null | undefined; over?: string | null; name: string; side?: "left" | "right"; dim?: boolean; failed?: boolean; animation?: ReactNode }) {
   return (
     <div className={`vn-bust-wrap ${side} ${dim ? "dim" : ""}`}>
       {url ? <img key={url} className={`vn-bust ${side}`} src={url} alt={name} /> : <Silhouette side={side} still={failed} />}
       {url && over && <img key={over} className={`vn-bust ${side} vn-bust-over`} src={over} alt="" />}
+      {animation}
     </div>
   );
 }
@@ -232,12 +233,17 @@ export function EffectChips({ items, isCase }: { items: TurnEffect[] | undefined
   );
 }
 
-export function Pips({ total, at }: { total: number; at: number }) {
+export function Pips({ total, at, onSelect }: { total: number; at: number; onSelect?: (index:number)=>void }) {
   if (total < 2) return null;
   return (
     <div className="vn-pips" aria-label={`Реплика ${at + 1} из ${total}`}>
-      {Array.from({ length: total }, (_, i) => (
-        <span key={i} className={i <= at ? "on" : ""} />
+      {Array.from({ length: total }, (_, i) => onSelect ? (
+        <button type="button" key={i} aria-label={`Реплика ${i+1} из ${total}`}
+          aria-current={i === at ? "step" : undefined} onMouseDown={event => event.preventDefault()} onClick={() => onSelect(i)}>
+          <span aria-current={i === at ? "step" : undefined} />
+        </button>
+      ) : (
+        <span key={i} className={i <= at ? "on" : ""} aria-current={i === at ? "step" : undefined} />
       ))}
     </div>
   );

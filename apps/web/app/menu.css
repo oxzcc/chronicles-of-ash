@@ -1,0 +1,47 @@
+@font-face{font-family:Menu;src:url(/assets/menu/CormorantGaramond.ttf);font-weight:300 700}
+.library{position:fixed;inset:0;display:grid;place-items:center;background:#090d0b;color:white;font-family:Menu,serif}
+.library *{box-sizing:border-box}
+.study,.archive{width:min(100vw,176.470588dvh);aspect-ratio:1920/1088;position:relative;container-type:inline-size}
+.study{background:url(/assets/menu/study.webp) center/cover}
+.study nav{position:absolute;left:17.0833%;top:53.67647%;width:14.58333%;display:grid;gap:.9375cqw}
+.study nav>*{display:grid;place-items:center;position:relative;isolation:isolate;background:none;color:white;text-decoration:none;border:0;padding:0;font:700 1.66667cqw/1 Menu;height:3.125cqw;cursor:pointer}
+.study nav>*:is(:hover,:focus-visible,:active){color:#daffe2}
+.study nav>*:active{color:#daffe280}
+.study nav>*:is(:hover,:focus-visible,:active)::before,.archive::before{content:"";position:absolute;z-index:-1;background:url(/assets/menu/panel.webp) center/cover;mask-image:linear-gradient(90deg,transparent,#000 9% 91%,transparent),linear-gradient(transparent,#000 13% 87%,transparent);mask-composite:intersect;inset:-10% -5%}
+.study nav>*:is(:hover,:focus-visible,:active)::after{content:"";position:absolute;inset:8% 12%;background:#4b7957;filter:blur(1.56cqw);border-radius:50%;z-index:-1}
+.library dialog{background:none;color:white;border:0;padding:0;max-width:none;max-height:none;overflow:hidden;margin:auto}
+.library dialog::backdrop{background:#000c}
+.archive{display:grid;place-items:center;isolation:isolate;font:600 1.25cqw/1 Menu}
+.archive::before{inset:27.94% 32.76%;mask-image:linear-gradient(90deg,transparent,#000 11% 89%,transparent),linear-gradient(transparent,#000 15% 85%,transparent)}
+.archive .dismiss{position:absolute;left:66.04167%;top:24.54%;width:3.125%;aspect-ratio:1;border:none;background:url(/assets/menu/close.png) center/contain;cursor:pointer}
+.dismiss:hover{filter:brightness(1.5)}
+.records{position:absolute;left:35.625%;top:32.9963%;width:28.75cqw;height:19.323cqw;overflow:hidden}
+.records a{position:relative;display:flex;align-items:center;justify-content:space-between;width:100%;height:2.760417cqw;padding:0 1.25cqw;gap:.6cqw;text-decoration:none;color:white;outline-offset:-.16cqw}
+.records a+a:before{content:"";position:absolute;top:0;left:5%;width:90%;height:.13cqw;background:linear-gradient(90deg,transparent,#386b5c,transparent);z-index:-2}
+.records span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.records time{font-size:.78125cqw;white-space:nowrap;text-transform:uppercase}
+.records a:is(:hover,:focus-visible),.records:not(:has(a:hover,a:focus-visible)) a:first-child{color:#080909}
+.records a:is(:hover,:focus-visible):after,.records:not(:has(a:hover,a:focus-visible)) a:first-child:after{content:"";position:absolute;inset:-.15625cqw;background:url(/assets/menu/selection.png) center/100% 100%;z-index:-1}
+.records a:active{opacity:.75}
+.archive p{text-align:center;max-width:25cqw}
+.records{isolation:isolate;font:600 1.25cqw/1 Menu;}
+.records time{font-weight:500}
+.records:not(:has(a:hover)) a:focus-visible{outline:none}
+.records:has(a:hover) a:focus-visible:not(:hover){color:white;outline:none}
+.records:has(a:hover) a:focus-visible:not(:hover):after{display:none}
+.archive label,.archive p{font:600 1.25cqw/1.2 Menu}
+@media(max-aspect-ratio:1/1){
+ .study{height:100dvh;width:100vw;background-size:200% auto;background-position:left center;background-repeat:no-repeat}
+ .study nav{left:34.166%;top:calc(50% + 4.1667cqw);width:29.167%;gap:1.875cqw}
+ .study nav>*{height:6.25cqw;font-size:3.3333cqw}
+ .archive{transform:scale(2.55)}
+ .archive .dismiss{left:65%}
+ .library dialog{width:100vw;height:100dvh}
+ .library dialog[open]{display:grid;place-items:center}
+}
+
+.records:has(a:nth-child(8)){overflow-y:auto}
+.records:has(a:nth-child(8)) a{width:27.083333cqw}
+.records::-webkit-scrollbar{width:.833333cqw;background:#0005}
+.records::-webkit-scrollbar-thumb{background:#498f6d;border:2px solid #0c4429;border-radius:1cqw}
+@supports not selector(::-webkit-scrollbar){.records{scrollbar-width:thin;scrollbar-color:#498f6d #0005}}

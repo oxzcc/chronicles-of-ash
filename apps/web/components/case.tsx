@@ -1,6 +1,8 @@
 "use client";
 
+import { ConfirmArt, OfficeArt, WonArt, LostArt } from "./novel-art";
 import Link from "next/link";
+import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
 import { attitudeWord, CASE_HUB_ID, caseSolved, locationById, sameName, type CaseResult, type PublicCampaign, type PublicCase, type Verdict } from "@ash/engine";
 
@@ -190,17 +192,18 @@ export function CaseResultView({ c }: { c: PublicCase }) {
 /** Подтверждение до смены сцены: само расследование здесь ещё не заканчивается. */
 export function CloseCaseConfirm({ busy, onConfirm, onCancel }: { busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   return (
-    <div className="vn-close-veil" role="dialog" aria-modal="true" aria-labelledby="close-confirm-title">
-      <div className="vn-close-confirm">
-        <div className="eyebrow">Завершение расследования</div>
-        <h2 id="close-confirm-title">Перейти к выводам?</h2>
-        <p>В кабинете доктора Уэйкфилда ты ответишь на вопросы дела. До отправки ответов можно вернуться к поискам; после неё расследование закончится.</p>
-        <div className="row">
-          <button className="btn ghost" onClick={onCancel} disabled={busy}>Ещё поищу</button>
-          <button className="btn" onClick={onConfirm} disabled={busy}>В кабинет наставника</button>
-        </div>
-      </div>
-    </div>
+    <Dialog.Root open onOpenChange={open => { if (!open && !busy) onCancel(); }}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="arkham-overlay" />
+        <Dialog.Content className="conclude-prompt">
+          <ConfirmArt />
+          <Dialog.Close disabled={busy} aria-label="Закрыть" className="novel-x">×</Dialog.Close>
+          <Dialog.Title>Перейти к выводам?</Dialog.Title>
+          <Dialog.Description>В кабинете доктора Уэйкфилда ты ответишь на вопросы дела. До отправки ответов можно вернуться к поискам. После неё расследование окончится.</Dialog.Description>
+          <button className="novel-paper" onClick={onConfirm} disabled={busy}>В кабинет наставника</button>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 
@@ -209,11 +212,11 @@ export function CaseFinale({ result, text }: { result: CaseResult; text: string 
   const solved = caseSolved(result);
   return (
     <div className={`vn-finale ${solved ? "solved" : "unsolved"}`}>
-      <div className="eyebrow">Завершение дела</div>
-      <h2>{solved ? "Дело раскрыто" : "Дело не раскрыто"}</h2>
+      {solved ? <WonArt /> : <LostArt />}
+      <h2>{solved ? "Дело раскрыто!" : "Дело не раскрыто"}</h2>
       <p className="vn-finale-text">{text}</p>
-      <div className="vn-finale-score">Ответы: {result.points} из {result.max} · Итоговый счёт: {result.score}</div>
-      <Link className="btn" href="/">Выйти на главный экран</Link>
+      <div className="vn-finale-score">Баллов: {result.points} из {result.max}</div>
+      <Link className="novel-paper" href="/">На главный экран</Link>
     </div>
   );
 }
@@ -228,17 +231,14 @@ export function CloseCase({ c, busy, answers, onChange, onSubmit, onCancel }: { 
     else onSubmit(answers);
   };
   return (
-    <div className="case-close">
-      <div className="case-close-head">
-        <div className="eyebrow">Кабинет доктора Уэйкфилда</div>
-        <h2>Сложи свою версию</h2>
-        <p>Ответь своими словами. Пустые ответы будут засчитаны как неверные. После отправки начнётся развязка, и вернуться к поискам уже нельзя.</p>
-      </div>
+    <div className={`case-close ${c.questions.length === 3 ? "three-answers" : ""}`}>
+      {c.questions.length === 3 && <OfficeArt />}
+      <div className="case-close-head"><h2>Сложи свою историю</h2></div>
       <div className="case-close-questions">
         {c.questions.map((q) => (
           <label key={q.id} className="case-q">
-            <span>{q.text} <span className="muted small">· {q.points} очков</span></span>
-            <textarea rows={3} maxLength={400} value={answers[q.id] ?? ""} onChange={(e) => onChange({ ...answers, [q.id]: e.target.value })} disabled={busy} />
+            <span>{q.text}</span>
+            <textarea placeholder="Ваша версия" rows={2} maxLength={400} value={answers[q.id] ?? ""} onChange={(e) => onChange({ ...answers, [q.id]: e.target.value })} disabled={busy} />
           </label>
         ))}
       </div>
@@ -251,7 +251,7 @@ export function CloseCase({ c, busy, answers, onChange, onSubmit, onCancel }: { 
       )}
       <div className="row case-close-actions">
         <button className="btn ghost" onClick={onCancel} disabled={busy}>Вернуться к поискам</button>
-        <button className="btn" onClick={submit} disabled={busy || !filled}>Изложить версию</button>
+        <button className="novel-paper" onClick={submit} disabled={busy || !filled}>Изложить версию</button>
       </div>
     </div>
   );

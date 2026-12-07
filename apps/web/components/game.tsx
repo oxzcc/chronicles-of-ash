@@ -9,14 +9,15 @@ import {
 import { worldOf } from "@ash/worlds";
 import type { Beat, Suggestion, TurnView } from "@/lib/client";
 import { BeatText, EffectChips } from "./vn";
+import { CheckArt, MistArt, BadgeArt, HoverArt } from "./novel-art";
 import { CheckDie } from "./arkham-check";
 
 /** Кубик на экране — из проверки навыка или из боя. */
-export type DiceView = { label: string; d20: number; calc: string; verdict: string; tone: "crit" | "ok" | "bad" };
+export type DiceView = { total?: number; label: string; d20: number; calc: string; verdict: string; tone: "crit" | "ok" | "bad" };
 
 export const diceFromCheck = (r: CheckResult): DiceView => ({
   label: r.skill,
-  d20: r.d20,
+  d20: r.d20, total: r.total,
   calc: `${r.d20s.length > 1 ? `(${r.d20s.join(" и ")}) ` : ""}${r.d20} ${r.modifier >= 0 ? "+" : "−"} ${Math.abs(r.modifier)} = ${r.total} против СЛ ${r.dc}`,
   verdict: r.verdict,
   tone: r.crit === "success" ? "crit" : r.success ? "ok" : "bad",
@@ -37,6 +38,7 @@ export function Dice({ dice, material = false }: { dice: DiceView; material?: bo
   return (
     <div className="dice-veil arkham-check-veil" role="status" aria-live="polite">
       <div className="check-panel check-phase-result">
+        <CheckArt /><MistArt /><BadgeArt />
         <div className="check-glow" aria-hidden="true" />
         <header className="check-header">
           <span className="eyebrow">Результат проверки</span>
@@ -44,7 +46,7 @@ export function Dice({ dice, material = false }: { dice: DiceView; material?: bo
         </header>
         <div className="check-body">
           <div className="dice-column">
-            <CheckDie value={dice.d20} />
+            <CheckDie value={dice.d20} total={dice.total} success={dice.tone !== "bad"} />
             <span className="dice-caption">Бросок учтён движком</span>
           </div>
           <div className={`check-result is-visible ${dice.tone}`}>
@@ -123,45 +125,59 @@ export function checkOdds(c: Character, skill: string, dc: number) {
   return { mod, chance: wins * 5, stat: STATS[r.stat].short, proficient: !!(r.skill && c.skills.includes(r.skill)) };
 }
 
-export function Suggestions({ items, c, disabled, onPick, material = false }: { items: Suggestion[]; c: Character; disabled: boolean; onPick: (index: number) => void; material?: boolean }) {
+function ChoicePaper() {
+  return <svg fill="none" className="original-art HoverArt" viewBox="490 712 941 72" preserveAspectRatio="none" aria-hidden="true"><use href="#choice-highlight" /></svg>;
+}
+
+export function Suggestions({ items, c, disabled, onPick, onLeave, material = false }: { onLeave?: () => void; items: Suggestion[]; c: Character; disabled: boolean; onPick: (index: number) => void; material?: boolean }) {
   return (
     <div className={`suggestions ${material ? "quick-actions" : ""}`}>
+      {material && <HoverArt />}
       {items.map((s, i) => (
         <button key={i} className={material ? `texture-button ${s.check ? "primary" : ""}` : undefined} disabled={disabled} onClick={() => onPick(i)}>
+          {material && <ChoicePaper />}
           {s.present && <span className="check-tag present">Предъявить</span>}
           {s.check && (
             <span className="check-tag">
-              {s.check.skill} · СЛ {s.check.dc}
+              {material ? `[${s.check.skill}]` : `${s.check.skill} · СЛ ${s.check.dc}`}
             </span>
           )}
-          {s.text}
+          <span>{s.text}</span>
         </button>
       ))}
+      {onLeave && <button type="button" className="texture-button street-choice" disabled={disabled} onClick={onLeave}>
+        <ChoicePaper /><span>Выйти на улицу</span>
+      </button>}
     </div>
   );
 }
 
 export function CheckDialog({ s, c, onRoll, onCancel }: { s: Suggestion & { check: { skill: string; dc: number } }; c: Character; onRoll: () => void; onCancel: () => void }) {
   const o = checkOdds(c, s.check.skill, s.check.dc);
+  const training = o.proficient ? proficiency(c.level) : 0;
+  const signed = (n: number) => n < 0 ? String(n) : "+" + n;
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open) onCancel(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="arkham-overlay check-overlay" />
         <Dialog.Content className="check-panel check-phase-ready">
-          <div className="check-glow" aria-hidden="true" />
+          <CheckArt /><MistArt /><BadgeArt />
+        <div className="check-glow" aria-hidden="true" />
           <span className="check-case" aria-hidden="true">Проверка · {o.stat}</span>
           <Dialog.Close className="icon-button check-close" aria-label="Закрыть проверку"><X size={22} strokeWidth={1.35} /></Dialog.Close>
           <header className="check-header">
             <span className="eyebrow">Проверка навыка</span>
             <Dialog.Title>{s.check.skill}</Dialog.Title>
-            <Dialog.Description>{s.text}</Dialog.Description>
+            <Dialog.Description><span className="skill-prefix">[{s.check.skill}] </span>{s.text}</Dialog.Description>
+            <span className="skill-attribute">Проверка на {o.stat}</span>
           </header>
           <div className="check-body">
             <div className="dice-column">
-              <CheckDie value={null} />
+              <button className="roll-die" aria-label="Бросить кубик" onClick={onRoll}><CheckDie value={null} /></button>
               <span className="dice-caption">Один бросок · одно решение</span>
             </div>
             <div className="check-facts">
+              <div className="skill-parts"><span><b>{signed(o.mod - training)}</b>{o.stat}</span><span><b>{signed(training)}</b>{s.check.skill}</span></div>
               <div className="fact-line"><span>Сложность</span><strong>{s.check.dc}</strong></div>
               <div className="fact-line"><span>Модификатор</span><strong className="green">{o.mod >= 0 ? "+" : "−"}{Math.abs(o.mod)}</strong></div>
               <div className="fact-line"><span>Характеристика</span><strong>{o.stat}{o.proficient ? " · владение" : ""}</strong></div>

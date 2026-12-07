@@ -1,0 +1,8 @@
+@keyframes hero-entrance {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.reduce-motion) .new-hero { animation: hero-entrance 600ms ease-in-out; }
+}
+.new-hero > button:first-child { margin-bottom: 16px; }
