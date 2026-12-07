@@ -95,6 +95,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const [live, setLive] = useState<Live | null>(null);
   /** Ходы последнего действия игрока — их реплики листаются в окне. */
   const [batch, setBatch] = useState<TurnView[]>([]);
+  const [readThrough, setReadThrough] = useState(0);
   const [cursor, setCursor] = useState(0);
   const [dice, setDice] = useState<DiceView | null>(null);
   const [resolved, setResolved] = useState<CheckResult | null>(null);
@@ -147,7 +148,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         const shown = v.campaign.case?.result ? ([...v.turns].reverse().find((t) => t.kind === "close") ?? last) : last;
         if (shown) {
           setBatch([shown]);
-          setCursor(Math.max(0, beatsOf(shown, v.character.name, worldOf(v.character).features.combat !== false).length - 1));
+          setCursor(Math.max(0, beatsOf(shown, v.campaign.case ? undefined : v.character.name, worldOf(v.character).features.combat !== false).length - 1));
           // Закрытое дело всегда открывается на финальном экране, а не на старом диалоге.
           if (v.campaign.case?.result) setClosing("resolution");
         }
@@ -186,7 +187,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       setError("");
       setPanel(null);
       const manualCheck = !!view?.campaign.case && input.kind === "choice" && !!asking;
-      if (!manualCheck) setCursor(0);
+      if (!manualCheck) { setReadThrough(0); setCursor(0); }
       // Начало и переход: заставка сразу, ещё до ответа сервера.
       const dest = input.kind === "travel" ? input.to : input.kind === "leave" ? CASE_HUB_ID : input.kind === "start" ? view?.campaign.current : undefined;
       const loc = dest && view ? locationById(view.campaign, dest) : undefined;
@@ -226,6 +227,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         if (!holding) return;
         holding = false;
         setAsking(null);
+        setReadThrough(0);
         setCursor(0);
         begin();
         pending.splice(0).forEach(apply);
@@ -292,17 +294,18 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
 
   const combatEnabled = view ? worldOf(view.character).features.combat !== false : true;
   const combat = combatEnabled && view ? view.campaign.combat : null;
-  // Реплики хода: пока ход идёт — потоковые, после — сохранённые. Первым кадром — действие самого героя.
+  // В расследовании выбранное действие видно только до первой реплики ответа.
+  const isCase = !!view?.campaign.case;
   const heroName = view?.character.name;
   const all: Shown[] = useMemo(() => {
     if (live && !live.done)
       return [
-        ...(heroName && playerKinds.has(live.kind) ? [heroBeat(heroName, live.label)] : []),
+        ...(heroName && playerKinds.has(live.kind) && (!isCase || !live.beats.length) ? [heroBeat(heroName, live.label)] : []),
         ...live.beats,
         ...(combatEnabled ? live.combatEvents : []).map((e) => ({ speaker: null, text: e.text })),
       ];
-    return batch.flatMap((t) => beatsOf(t, heroName, combatEnabled));
-  }, [live, batch, heroName, combatEnabled]);
+    return batch.flatMap((t) => beatsOf(t, isCase ? undefined : heroName, combatEnabled));
+  }, [live, batch, heroName, combatEnabled, isCase]);
   const firstSpeaker = all.findIndex((b) => b.speaker && !b.hero);
   // При входе в локацию: во время заставки реплик нет, потом — только рассказчик, пока NPC не вышел.
   const gate = !enter || enter.phase === "open" ? all.length : enter.phase === "title" ? 0 : firstSpeaker < 0 ? all.length : firstSpeaker;
@@ -311,7 +314,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const streaming = !!live && !live.done;
 
   // Кадр с действием героя сам уступает первой реплике ответа, если игрок ещё на нём.
-  const replyArrived = streaming && all.length > 1 && !!all[0]?.hero;
+  const replyArrived = !isCase && streaming && all.length > 1 && !!all[0]?.hero;
   useEffect(() => {
     if (!replyArrived) return;
     const t = setTimeout(() => setCursor((c) => (c === 0 ? 1 : c)), HERO_LINE_MS);
@@ -352,6 +355,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   // Пробел и Enter листают реплики (кроме полей ввода и открытых панелей).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const t = e.target as HTMLElement;
       if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "BUTTON" || t.classList.contains("vn-mark") || panel || asking) return;
       if (e.key === " " || e.key === "Enter") {
@@ -432,9 +436,10 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const lastWithSuggestions = [...view.turns].reverse().find((t) => t.suggestions.length);
   const suggestions = !combat && lastWithSuggestions ? lastWithSuggestions.suggestions : [];
   const atHub = w.current === CASE_HUB_ID;
-  // Actions belong to the completed turn, independently of the segment being read.
+  // Перечитывание уже пройденных сегментов не скрывает доступные действия.
   const caseDialogue = !!w.case && !atHub && !combat && !closureActive;
-  const showChoices = !busy && !enter && (atEnd || caseDialogue) && !combat && !closureActive;
+  const furthest = Math.max(cursor, readThrough);
+  const showChoices = !busy && !enter && (atEnd || (caseDialogue && furthest >= beats.length - 1)) && !combat && !closureActive;
   const showHub = showChoices && !!w.case && atHub && !w.case.result;
   const finale = closing === "resolution" && !!w.case?.result && atEnd && !streaming && !live && !!beat && !beat.speaker && !beat.hero;
   const submit = () => text.trim() && send({ kind: "action", text: text.trim() }, text.trim());
@@ -576,7 +581,11 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
               </TextFrame>
             ))}
             {closing !== "answers" && <Pips total={beats.length} at={cursor}
-              onSelect={caseDialogue ? setCursor : undefined}
+              maxSelectable={furthest + 1}
+              onSelect={caseDialogue ? index => {
+                setReadThrough(furthest);
+                setCursor(index);
+              } : undefined}
             />}
           </>
         )}

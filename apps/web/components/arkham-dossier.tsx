@@ -50,10 +50,8 @@ export function ArkhamDossier({
   const [version, setVersion] = useState("");
   const memories = [...(w.memory ?? [])].sort((a, b) => b.met - a.met);
   const testimony = memories.filter(m => m.told.length);
-  const people = [...c.people];
-  for (const m of memories) {
-    if (!people.some((p) => sameName(p.name, m.name))) people.push({ name: m.name, role: m.role, at: m.at });
-  }
+  // Memory cards are created only for speakers. Known addresses can precede a meeting.
+  const people = memories;
   const selected = c.clues.find((x) => x.id === selectedClue) ?? c.clues[0];
   const tabs: { id: DossierTab; label: string; icon: typeof BookOpen; count: number }[] = [
     { id: "clues", label: "Улики", icon: BookOpen, count: c.clues.length },
@@ -246,13 +244,12 @@ export function ArkhamDossier({
                 <div className="people-view">
                   {people.length ? people.map(person => {
                     const portrait = portraitFor(person.name);
-                    const memory = memories.find(m => sameName(m.name,person.name));
                     return <article key={person.name} data-selected={!!focus && sameName(person.name,focus)}>
                       <div className="book-photo">{portrait ? <img alt="" src={portrait}/> : <Users size={48}/>}</div>
                       <strong>{person.name}</strong><small>{person.role}</small>
-                      <small>{memory ? attitudeWord(memory.attitude) : "Пока не опрошен"}</small>
+                      <small>{attitudeWord(person.attitude)}</small>
                     </article>;
-                  }) : <p className="dossier-empty-line">Известные участники дела появятся после знакомства или обнаружения их адресов.</p>}
+                  }) : <p className="dossier-empty-line">Здесь появятся люди, с которыми вы поговорили.</p>}
                 </div>
               )}
 

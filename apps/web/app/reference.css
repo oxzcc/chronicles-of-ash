@@ -20,12 +20,10 @@
  .novel-stage .vn-bust-wrap .vn-bust{width:100%;height:100%;filter:none;object-position:center bottom}
  .novel-stage .DialogueArt{z-index:2}
  .novel-stage .room-name{top:51px;padding:0;width:1400px;background:none;font:500 48px/58.128px NovelSC;color:white;letter-spacing:0;z-index:3}
- .novel-stage:not(:has(.speaker-caption)) .caption-layer,
- .novel-stage:not(:has(.arkham-dialogue)) .speech-layer,
  .novel-stage:not(:has(.quick-actions)) .options-layer,
  .novel-stage:not(:has(.action-form)) .input-layer,
  .novel-stage:not(:has(#free:not(:placeholder-shown))) #send-art,
- .novel-stage .hud-ring,.novel-stage.at-hub :is(.caption-layer,.speech-layer){display:none}
+ .novel-stage .hud-ring{display:none}
  .novel-stage:has(.novel-tools>button:nth-child(1):is(:hover,:focus-visible)) #hud-ring-case,
  .novel-stage:has(.novel-tools>button:nth-child(2):is(:hover,:focus-visible)) #hud-ring-character,
  .novel-stage:has(.novel-tools>button:nth-child(3):is(:hover,:focus-visible)) #hud-ring-settings{display:inline}
@@ -42,11 +40,11 @@
  .novel-stage:not(.at-hub) .vn-dock:not(.vn-dock-close){inset:504px auto auto 494px;width:933px;height:552px;display:block;max-height:none;transform:none;overflow:visible;background:none;z-index:3;pointer-events:none}
  .novel-stage .vn-dock[hidden]{display:none!important}
  .novel-stage .vn-dock>*{pointer-events:auto}
- .novel-stage:not(.at-hub) .arkham-dialogue{position:relative;width:933px;height:164px;min-height:0;padding:20px 32px 18px;background:none;filter:none}
+ .novel-stage:not(.at-hub) .arkham-dialogue{position:absolute;left:0;bottom:388px;width:933px;height:auto;min-height:0;padding:20px 32px 18px;background:none;filter:none}
  .novel-stage:not(.at-hub) .arkham-dialogue .speaker-caption{position:absolute;inset:-77px auto auto 34px;display:block;transform:none;max-width:none;width:869px;height:64px;padding:0;margin:0;text-align:left;filter:none;text-shadow:none}
  .novel-stage .arkham-dialogue .speaker-caption strong,.novel-stage .arkham-dialogue .speaker-caption small{display:block;color:white;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;letter-spacing:0;font:700 36px/43.596px NovelSC}
  .novel-stage .arkham-dialogue .speaker-caption small{position:absolute;top:44px;font:700 16px/19.376px Novel;text-transform:uppercase;letter-spacing:.64px;width:100%}
- .novel-stage .arkham-dialogue .arkham-dialogue-text{font:500 26px/31.486px Novel;max-height:126px;overflow-y:auto;scrollbar-width:thin;color:white;letter-spacing:0;text-shadow:none;white-space:pre-line}
+ .novel-stage .arkham-dialogue .arkham-dialogue-text{font:500 26px/31.486px Novel;max-height:420px;overflow-wrap:anywhere;overflow-y:auto;scrollbar-width:thin;color:white;letter-spacing:0;text-shadow:none;white-space:pre-line}
  .novel-stage .dialogue-meta{position:absolute;right:32px;bottom:20px;pointer-events:none}
  .novel-stage .written-note{color:#ffffff99;font:700 12px/14.532px Novel;letter-spacing:.6px;text-transform:uppercase}
  .novel-stage .arkham-dialogue:has(.written-note) .arkham-dialogue-text:after{content:"";display:inline-block;width:134px}
@@ -331,10 +329,21 @@ html.still :is(.case-roll,.roll-light,.roll-shade),html.still :is(.case-roll,.ro
 .novel-stage .vn-pips button:before{content:"";position:absolute;inset:-7px -3px}
 .novel-stage .vn-pips button span{display:block;max-width:100%}
 .novel-stage .vn-pips button:is(:hover,:focus-visible) span{border-color:#bcffdd;box-shadow:0 0 8px #56a57f99}
+.speech-surface,.speaker-surface{display:none}
 @media(min-width:901px){
  .novel-stage:not(.at-hub):has(.vn-dock[data-speech-only=true]){--speech-shift:388px}
  .novel-stage:not(.at-hub):has(.vn-dock[data-speech-only=true] .vn-pips){--speech-shift:368px}
- .novel-stage .vn-dock[data-speech-only=true]:not(.vn-dock-close) :is(.arkham-dialogue,.vn-pips),
- .novel-stage .caption-layer,.novel-stage .speech-layer{translate:0 var(--speech-shift,0px)}
+ .novel-stage:not(.at-hub) .vn-dock[data-speech-only=true] :is(.arkham-dialogue,.vn-pips){translate:0 var(--speech-shift,0px)}
+ .novel-stage .vn-dock[data-speech-only=true] .arkham-dialogue-text{max-height:760px}
+ .novel-stage:not(.at-hub) :is(.speech-surface,.speaker-surface){display:block;position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:visible}
+ .novel-stage:not(.at-hub) .speaker-surface{height:164px}
  .novel-stage .vn-pips button{width:56px;height:12px}
 }
+
+/* Keep badge art, label and flight origin aligned when only one modifier applies. */
+.case-roll:not(:has(.attribute)) .BadgeArt>path:nth-of-type(-n+3),
+.case-roll:not(:has(.training)) .BadgeArt>path:nth-of-type(n+4),
+.case-roll:not(:has(.roll-bonus)) .BadgeArt>g:last-of-type{display:none}
+.case-roll:not(:has(.attribute)) .roll-bonus,.case-roll:not(:has(.training)) .roll-bonus{left:880px}
+.case-roll:not(:has(.training)) .BadgeArt>path:nth-of-type(-n+3){translate:68px 0}
+.case-roll:not(:has(.attribute)) .BadgeArt>path:nth-of-type(n+4){translate:-54px 0}

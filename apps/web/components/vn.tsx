@@ -111,6 +111,12 @@ export function ArkhamTextFrame({ speaker, role, children, onAdvance, hint, hero
       tabIndex={onAdvance ? 0 : undefined}
       aria-label={onAdvance ? "Дальше" : speaker ? `Реплика: ${speaker}` : "Рассказчик"}
     >
+      <svg className="speech-surface" viewBox="494 504 933 164" preserveAspectRatio="none" fill="none" aria-hidden="true">
+        <use href="#speech-backdrop"/>
+      </svg>
+      {speaker && <svg className="speaker-surface" viewBox="494 504 933 164" fill="none" aria-hidden="true">
+        <use href="#speaker-backdrop"/>
+      </svg>}
       {speaker && (
         <div className="speaker-caption">
           <span>{hero ? "Ваше действие" : "Собеседник"}</span>
@@ -233,12 +239,12 @@ export function EffectChips({ items, isCase }: { items: TurnEffect[] | undefined
   );
 }
 
-export function Pips({ total, at, onSelect }: { total: number; at: number; onSelect?: (index:number)=>void }) {
+export function Pips({ total, at, onSelect, maxSelectable = total - 1 }: { total: number; at: number; maxSelectable?: number; onSelect?: (index:number)=>void }) {
   if (total < 2) return null;
   return (
     <div className="vn-pips" aria-label={`Реплика ${at + 1} из ${total}`}>
       {Array.from({ length: total }, (_, i) => onSelect ? (
-        <button type="button" key={i} aria-label={`Реплика ${i+1} из ${total}`}
+        <button type="button" key={i} disabled={i > maxSelectable} aria-label={`Реплика ${i+1} из ${total}`}
           aria-current={i === at ? "step" : undefined} onMouseDown={event => event.preventDefault()} onClick={() => onSelect(i)}>
           <span aria-current={i === at ? "step" : undefined} />
         </button>

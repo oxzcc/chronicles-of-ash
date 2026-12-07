@@ -151,7 +151,7 @@ export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
         if(!reduced){
           setPhase("add"+i);
           const point=model?.numberPosition()??{x:220,y:200};
-          const x=[892,1014,960][i]!;
+          const x=base && trained ? [892,1014,960][i]! : 960;
           const flying=document.createElement("span");
           flying.className="roll-flight";
           flying.textContent=signed(bonus);
@@ -198,8 +198,8 @@ export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
         <div className="roll-message" role="status" aria-label={result?`На кубике ${roll?.d20}, итог ${roll?.total}`:undefined}>
           {result?(phase==="success"?"УСПЕХ!":"НЕУДАЧА!") : !locked?"Нажмите на кубик для броска":""}
         </div>
-        <div className="roll-bonus attribute"><strong>{signed(base)}</strong>{STATS[stat].full}</div>
-        <div className="roll-bonus training"><strong>{signed(trained)}</strong>{skill}</div>
+        {base !== 0 && <div className="roll-bonus attribute"><strong>{signed(base)}</strong>{STATS[stat].full}</div>}
+        {trained !== 0 && <div className="roll-bonus training"><strong>{signed(trained)}</strong>{skill}</div>}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
