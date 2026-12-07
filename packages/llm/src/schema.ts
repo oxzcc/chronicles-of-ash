@@ -129,20 +129,41 @@ const caseCheckFields = {
   support: z.string().trim().min(1).max(40).optional().catch(undefined),
   item: z.string().trim().min(1).max(40).optional().catch(undefined),
 };
-const caseCheckSchema = z.object(caseCheckFields);
+const pushSchema = z.object({
+  text: z.string().trim().min(8).max(120),
+  skill: caseCheckFields.skill,
+  dc: caseCheckFields.dc,
+  edge: caseCheckFields.edge,
+  approach: caseCheckFields.approach,
+  stake: caseCheckFields.stake,
+  failure: caseCheckFields.failure,
+});
+const caseCheckSchema = z.object({
+  ...caseCheckFields,
+  push: pushSchema.optional().catch(undefined),
+});
+
+const comparable = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 export function parseCaseCheck(raw: unknown, rules: Ruleset): CaseCheck | null {
   const parsed = caseCheckSchema.safeParse(raw);
   if (!parsed.success) return null;
   const check = parsed.data;
   if (check.kind === "sanity" && check.skill !== "Мудрость") return null;
-  return checkable(rules).includes(check.skill) ? check : null;
+  const skills = checkable(rules);
+  if (!skills.includes(check.skill)) return null;
+  const push = check.push;
+  if (push && (check.kind !== "risk" || !skills.includes(push.skill) || push.approach === check.approach ||
+    comparable(push.stake) === comparable(check.stake) || comparable(push.failure) === comparable(check.failure))) {
+    delete check.push;
+  }
+  return check;
 }
 
 export interface Suggestion {
   text: string;
   /** Проверка, если исход варианта неочевиден: навык и сложность видны игроку заранее. */
-  check?: { skill: string; dc: number; stake?: string; edge?: CaseCheck["edge"]; caseCheck?: CaseCheck };
+  check?: { skill: string; dc: number; stake?: string; edge?: CaseCheck["edge"]; raisedStakes?: true; caseCheck?: CaseCheck };
   /** Дело: вариант предъявляет найденную улику (её id). Игра оставляет его, только если улика найдена. */
   present?: string;
 }

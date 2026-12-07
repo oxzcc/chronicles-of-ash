@@ -81,7 +81,7 @@ const reducedMotion = () => document.documentElement.classList.contains("still")
 
 export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
   character:Character;
-  choice?:{text:string;check:{skill:string;dc:number;edge?: "none" | "advantage" | "disadvantage"}};
+  choice?:{text:string;check:{skill:string;dc:number;edge?: "none" | "advantage" | "disadvantage";stake?:string;raisedStakes?:true}};
   roll:CheckResult|null;
   submit:()=>void;cancel:()=>void;finish:()=>void;
 }) {
@@ -206,6 +206,9 @@ export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
         <div className="roll-message" role="status" aria-label={result?`На кубике ${roll?.d20}, итог ${roll?.total}`:undefined}>
           {result?(phase==="success"?"УСПЕХ!":"НЕУДАЧА!") : locked?"Бросок…":"Нажмите на кубик для броска"}
         </div>
+        {!locked && choice?.check.raisedStakes && choice.check.stake && (
+          <p className="roll-raised-stakes"><strong>Повышенная ставка</strong>{choice.check.stake}</p>
+        )}
         {base !== 0 && <div className="roll-bonus attribute"><strong>{signed(base)}</strong>{STATS[stat].full}</div>}
         {trained !== 0 && <div className="roll-bonus training"><strong>{signed(trained)}</strong>{skill}</div>}
       </Dialog.Content>

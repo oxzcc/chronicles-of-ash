@@ -13,7 +13,7 @@ import { GameError, type GameState, type TurnDeps, type TurnInput, type TurnOutc
 import { toHistory, type Recordish } from "./history";
 import { previewMarks, proposedFromFinds, resolveMarks, tagLast } from "./marks";
 import { normalizeEmotions } from "./emotions";
-import { caseCheckAllowed, rememberCaseCheck } from "./case-checks";
+import { caseCheckAllowed, guardedEntrance, pushCaseCheck, rememberCaseCheck } from "./case-checks";
 
 export const MAX_ACTION_LENGTH = 500;
 export const MAX_ANSWER_LENGTH = 400;
@@ -79,7 +79,16 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     const resolveWithoutRoll = arkham && !opts.preRolls?.length && !opts.offerCheck;
     if (resolveWithoutRoll) action += "\n[Без проверки] Опиши последствия действия без броска. Не выдумывай результат проверки.";
 
+    const entrance = arkham && (kind === "start" || kind === "travel") ? guardedEntrance(w, c) : undefined;
+    if (entrance) action += "\n[Устройство места] " + entrance.scene;
+
     const rolled = opts.preRolls?.[0];
+    if (opts.caseCheck?.raisedStakes) {
+      action += "\n[Попытка с повышенной ставкой] Опиши только исход нового подхода. Продолжи дело из этого исхода; третьего броска для этой попытки нет.";
+    }
+    if (opts.caseCheck?.push && rolled && !rolled.success) {
+      action += "\n[Путь после провала] Оставь доступным следующий подход, но герой его ещё не выбрал: " + opts.caseCheck.push.text;
+    }
     if (opts.caseCheck && rolled && !rolled.success) {
       action += `\n[Последствие провала] ${opts.caseCheck.failure} Продолжи расследование из этой ситуации и дай новый факт или возможность. Само указанное осложнение игра добавит отдельной репликой; если герой ищет доступную ключевую улику, дай её несмотря на провал.`;
     }
@@ -164,7 +173,9 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     applied.rejected.push(...people.rejected);
     // Подсветка находок в тексте — только принятых движком; «предъявить» — только найденную улику.
     resp.beats = resolveMarks(resp.beats, applied.effects);
-    let checkShown = false;
+    const pushedOption = opts.caseCheck && rolled && !rolled.success ? pushCaseCheck(w, c, opts.caseCheck) : undefined;
+    const checkedOption = pushedOption ?? entrance?.suggestion;
+    let checkShown = !!checkedOption;
     resp.suggestions = resp.suggestions.map(({ present, check, ...s }) => {
       const canPresent = present && w.case?.clues.some((clue) => clue.id === present && clue.found && !clue.requires);
       if (!arkham) return { ...s, ...(check ? { check } : {}), ...(canPresent ? { present } : {}) };
@@ -173,6 +184,10 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       checkShown = true;
       return { ...s, check };
     });
+    if (checkedOption) {
+      const otherOptions = resp.suggestions.filter(({ text }) => !sameName(text, checkedOption.text));
+      resp.suggestions = [checkedOption, ...otherOptions.slice(0, 2)];
+    }
     w.npc = resp.speaker;
     w.turn++;
     records.push({
@@ -298,12 +313,17 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     case "choice": {
       if (combatEnabled && w.combat) throw new GameError("Идёт бой — выбери действие в бою.");
       // Варианты — из последнего ответа мастера, где они были (клиент показывает те же).
-      const last = [...prior, ...records].reverse().find((r) => r.suggestions?.length);
+      const recent = [...prior, ...records].reverse();
+      const last = recent.find((r) => r.suggestions?.length);
       const pick = last?.suggestions?.[input.index];
       if (!pick) throw new GameError("Этот вариант уже неактуален.");
       let action = pick.text;
       const preRolls: TurnRecord["rolls"] = [];
       const check = pick.check?.caseCheck;
+      if (arkham && check?.raisedStakes &&
+          (last !== recent.find((r) => r.kind !== "checkOffer") || !caseCheckAllowed(w, c, check, pick.text))) {
+        throw new GameError("Эта повторная попытка уже неактуальна.", 409);
+      }
       if (pick.check && (!arkham || (check && !pick.present && caseCheckAllowed(w, c, check, pick.text)))) {
         const roll = await rollCheck({ skill: pick.check.skill, dc: pick.check.dc, edge: arkham ? check?.edge : undefined });
         if (arkham && check) rememberCaseCheck(w, c, check, pick.text, roll);

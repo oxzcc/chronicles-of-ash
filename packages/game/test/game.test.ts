@@ -139,13 +139,71 @@ describe("мир Аркхэма", () => {
     expect(w.case!.pendingCheck).toBeUndefined();
     expect(dice).toBe(2);
   });
+  it.each([0, 0.99])("провал у сторожа открывает служебный вход один раз (rng %s)", async (secondRoll) => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "guard-push" });
+    const w = g.campaign;
+    const clue = w.case!.clues.find((c) => c.id === "c1")!;
+    w.current = clue.at;
+    const push = {
+      text: "Пробираюсь на склад через служебный вход",
+      skill: "Скрытность", dc: 15, approach: "stealth",
+      stake: "При провале сторож поднимет тревогу и перекроет вход до утра.",
+      failure: "Сторож замечает тебя, поднимает тревогу и запирает вход до утра.",
+    };
+    const firstOption = {
+      text: "Прошу сторожа пропустить меня на склад",
+      skill: "Убеждение", dc: 12, approach: "talk", obstacle: "доступ на склад", kind: "risk",
+      stake: "Сторож может отказать.", failure: "Сторож отказывает и возвращается к будке.",
+      discovery: clue.id, push,
+    };
+    const setup = await playTurn(deps({ router: scriptedRouter([{ suggestions: [firstOption] }]) }), g, [], { kind: "start" });
+    expect(publicSuggestions(setup.records[0]!.suggestions, true)[0]?.check).not.toHaveProperty("caseCheck");
+    const first = await playTurn(deps({ rng: () => 0, router: scriptedRouter([{ suggestions: ["Ищу другой адрес"] }]) }), g, setup.records, { kind: "choice", index: 0 });
+    expect(first.records[0]!.rolls[0]?.success).toBe(false);
+    expect(clue.found).toBe(true);
+    const options = publicSuggestions(first.records[0]!.suggestions, true);
+    expect(options[0]).toEqual({ text: push.text, check: { skill: push.skill, dc: push.dc, edge: "none", stake: push.stake, raisedStakes: true } });
+    expect(JSON.stringify(options)).not.toContain(push.failure);
+    expect(options[1]?.text).toBe("Ищу другой адрес");
+    let dice = 0;
+    const saved = JSON.parse(JSON.stringify(first.records));
+    const later = { ...first.records[0]!, kind: "action" as const, suggestions: [] };
+    await expect(playTurn(deps(), g, [...saved, later], { kind: "choice", index: 0 })).rejects.toThrow(/неактуальна/);
+    const raised = await playTurn(deps({ rng: () => (++dice, secondRoll), router: scriptedRouter([{}]) }), g, saved, { kind: "choice", index: 0 });
+    expect(dice).toBe(1);
+    expect(raised.records[0]!.rolls[0]?.success).toBe(secondRoll > 0);
+    expect(raised.records[0]!.suggestions).toEqual([]);
+    if (secondRoll === 0) expect(raised.records[0]!.narration).toContain(push.failure);
+    else expect(raised.records[0]!.narration).not.toContain(push.failure);
+    await expect(playTurn(deps(), g, saved, { kind: "choice", index: 0 })).rejects.toThrow(/неактуальна/);
+  });
+
+  it("при визите в библиотеку служебный вход доступен после отказа без предложения модели", async () => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "library-push" });
+    const turnDeps = deps({ rng: () => 0 });
+    const started = await playTurn(turnDeps, g, [], { kind: "start" });
+    const found = await playTurn(turnDeps, g, started.records, { kind: "lookup", query: "Библиотека Мискатоника" });
+    const left = await playTurn(turnDeps, g, [...started.records, ...found.records], { kind: "leave" });
+    const library = g.campaign.locations.find((loc) => loc.type === "library")!;
+    const arrival = await playTurn(turnDeps, g, [...started.records, ...found.records, ...left.records], { kind: "travel", to: library.id });
+    expect(publicSuggestions(arrival.records[0]!.suggestions, true)[0]?.text).toBe("Прошу пропустить меня в закрытый фонд");
+    const refused = await playTurn(turnDeps, g, arrival.records, { kind: "choice", index: 0 });
+    const next = publicSuggestions(refused.records[0]!.suggestions, true)[0];
+    expect(next).toMatchObject({
+      text: "Пробираюсь в закрытый фонд через служебный вход",
+      check: { raisedStakes: true, stake: "При провале поднимут тревогу и запрут служебный вход до утра." },
+    });
+    const repeated = await playTurn(turnDeps, g, refused.records, { kind: "choice", index: 0 });
+    expect(repeated.records[0]!.narration).toContain("запирает служебный вход до утра");
+  });
+
   it("опасное действие остаётся сценой даже при боевом ответе модели", async () => {
     const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "a" });
     expect(g.usedFallback).toBe(false);
     expect(g.character.world).toBe("arkham");
     expect(g.campaign.locations[0]!.type).toBe("office");
     const a = await playTurn(deps(), g, [], { kind: "start" });
-    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-8");
+    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-9");
     expect(g.campaign.npc?.name).toBe("Сержант Маллой");
     const b = await playTurn(deps(), g, a.records, { kind: "action", text: "Нападаю на громилу" });
     expect(g.campaign.combat).toBeNull();

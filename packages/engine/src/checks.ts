@@ -14,6 +14,16 @@ export interface CheckRequest {
 
 export const CASE_CHECK_APPROACHES = ["talk", "stealth", "force", "investigate", "technical", "endure"] as const;
 
+export interface CaseCheckPush {
+  text: string;
+  skill: string;
+  dc: number;
+  edge: Edge;
+  approach: (typeof CASE_CHECK_APPROACHES)[number];
+  stake: string;
+  failure: string;
+}
+
 export interface CaseCheck {
   kind: "risk" | "sanity";
   skill: string;
@@ -24,6 +34,10 @@ export interface CaseCheck {
   approach: (typeof CASE_CHECK_APPROACHES)[number];
   stake: string;
   failure: string;
+  /** Другой подход, который игра может предложить после провала. */
+  push?: CaseCheckPush;
+  /** Помечает проверку, которую создала игра после первого провала. */
+  raisedStakes?: true;
   /** Новая найденная улика, которую герой явно применяет. */
   evidence?: string;
   /** Конкретная помощь человека или новый предмет, который герой применяет. */
@@ -42,6 +56,8 @@ export interface CaseCheckAttempt {
   trustedPeople: string[];
   items: string[];
   outcome: string;
+  success?: boolean;
+  raisedStakes?: true;
 }
 
 export interface PendingCaseCheck {

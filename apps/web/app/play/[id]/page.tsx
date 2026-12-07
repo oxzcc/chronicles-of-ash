@@ -460,7 +460,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const foe = combat ? foeOf(combat) : undefined;
   const foeImg = npcView(scene, foe?.name);
   const lastWithSuggestions = [...view.turns].reverse().find((t) => t.suggestions.length);
-  const suggestions = !combat && lastWithSuggestions ? lastWithSuggestions.suggestions : [];
+  const latestSceneTurn = view.turns.at(-1);
+  const stalePush = lastWithSuggestions !== latestSceneTurn && lastWithSuggestions?.suggestions.some((item) => item.check?.raisedStakes);
+  const suggestions = !combat && !stalePush && lastWithSuggestions ? lastWithSuggestions.suggestions : [];
   const atHub = w.current === CASE_HUB_ID;
   // Перечитывание уже пройденных сегментов не скрывает доступные действия.
   const caseDialogue = !!w.case && !atHub && !combat && !closureActive;

@@ -139,7 +139,7 @@ export function Suggestions({ items, c, disabled, onPick, onLeave, material = fa
           {s.present && <span className="check-tag present">Предъявить</span>}
           {s.check && (
             <span className="check-tag">
-              {material ? `[${s.check.skill}]` : `${s.check.skill} · СЛ ${s.check.dc}`}
+              {s.check.raisedStakes ? "Повышенная ставка" : material ? `[${s.check.skill}]` : `${s.check.skill} · СЛ ${s.check.dc}`}
             </span>
           )}
           <span>{s.text}</span>
