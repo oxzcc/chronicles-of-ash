@@ -16,7 +16,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const q = new URL(req.url).searchParams;
     const loc = q.get("loc");
     const bg = q.get("bg");
-    if (loc && bg && !scene.locations[loc] && c.state.campaign.locations.some((l) => l.id === loc)) {
+    if (loc && bg && scene.locations[loc]?.imageId !== bg && c.state.campaign.locations.some((l) => l.id === loc)) {
       const img = await backgroundStatus(getDb(), c.id, bg);
       if (img) scene.locations[loc] = img;
     }

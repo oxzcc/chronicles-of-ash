@@ -130,6 +130,7 @@
  .arkham-dossier .dossier-content{inset:203px auto auto 979px;width:556px;height:695px;min-height:0;pointer-events:auto;scrollbar-width:thin;scrollbar-color:#31594a transparent;overflow:auto}
  .arkham-dossier .dossier-body{padding:0 15px 0 0}
  .arkham-dossier .dossier-header,.arkham-dossier .paper-divider{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}
+ .arkham-dossier > .close-button{inset:118px auto auto 1540px;width:48px;height:48px}
  .arkham-dossier .evidence-list article{padding:24px 26px;color:#192721;font:500 24px/28px Novel}
  .arkham-dossier .evidence-list button{font:600 22px Novel}
  .arkham-dossier .case-workbench{padding:24px}

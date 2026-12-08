@@ -5,7 +5,7 @@ import {
   type CaseCheck, type CheckRequest, type CombatEvent, type CombatOutcome, type TurnEffect, type Verdict,
 } from "@ash/engine";
 import {
-  addUsage, beatsText, caseActions, deducePrompt, emptyUsage, gradePrompt, parseCaseCheck, parseDeduction, parseVerdicts, roughVerdict, runNarratorTurn, systemActions,
+  addUsage, beatsText, caseActions, deducePrompt, emptyUsage, gmResponseSchema, gradePrompt, parseCaseCheck, parseDeduction, parseVerdicts, roughVerdict, runNarratorTurn, systemActions,
   type Beat, type GmResponse, type HistoryEntry, type Usage,
 } from "@ash/llm";
 import { worldOf } from "@ash/worlds";
@@ -94,9 +94,9 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     }
     const r = await runNarratorTurn({
       provider, model, world, worldBible: deps.worldBible, rng: deps.rng, signal: deps.signal,
-      scene: { character: c, campaign: w, history: history(), action },
+      scene: { character: c, campaign: w, history: history(), action, questioned: rolled?.success ? w.npc?.name : undefined },
       // Реплики идут игроку сразу — уже с подсветкой находок, которые движок примет.
-      onBeats: (beats) => deps.emit?.({ type: "beats", beats: previewMarks(c, w, withEmotions(beats)) }),
+      onBeats: arkham ? undefined : (beats) => deps.emit?.({ type: "beats", beats: previewMarks(c, w, withEmotions(beats)) }),
       onRoll: (roll) => deps.emit?.({ type: "roll", roll }),
       onSpeaker: (speaker) => {
         if (speakerAllowed(speaker.name)) deps.onSpeaker?.(speaker);
@@ -109,6 +109,13 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         w.case!.pendingCheck = { id: randomUUID(), text: label, check };
         return null;
       } : undefined,
+    }).catch((error: unknown) => {
+      if (!arkham || !opts.caseCheck || !rolled || deps.signal?.aborted) throw error;
+      const text = rolled.success ? "Проверка пройдена. Можно продолжать расследование." : opts.caseCheck.failure;
+      return {
+        response: gmResponseSchema(R).parse({ beats: [{ speaker: null, text }], speaker: w.npc }), offeredCheck: undefined,
+        rolls: [], usage: emptyUsage(), model, promptVersion: "-", requests: 1, degraded: true, rawText: "",
+      };
     });
     const resp = r.response;
     if (r.offeredCheck) {
@@ -188,6 +195,25 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       const otherOptions = resp.suggestions.filter(({ text }) => !sameName(text, checkedOption.text));
       resp.suggestions = [checkedOption, ...otherOptions.slice(0, 2)];
     }
+    if (arkham && w.case) {
+      const localKey = w.case.clues.some((clue) => clue.at === w.current && clue.key && !clue.found);
+      const previous = [...prior].reverse().find((turn) => turn.kind !== "lookup" && turn.kind !== "checkOffer");
+      const canContinue = !!checkedOption || localKey || resp.suggestions.some((s) => s.present);
+      const conversational = kind === "action" || kind === "choice";
+      const oldBeats = previous?.beats ?? [];
+      const repeated = conversational && !!w.npc && !opts.preRolls?.length && !applied.effects.length &&
+        resp.beats.length > 0 && resp.beats.every((beat) => oldBeats.some((old) =>
+          (old.speaker === beat.speaker || (!!old.speaker && !!beat.speaker && sameName(old.speaker, beat.speaker))) && old.text.trim() === beat.text.trim()));
+      if (repeated && !canContinue) {
+        resp.beats = [{ speaker: w.npc!.name, text: "Мне больше нечего добавить." }];
+        resp.narration = beatsText(resp.beats);
+      }
+      resp.sceneExhausted = conversational && !canContinue && (resp.sceneExhausted || repeated);
+      if (resp.sceneExhausted) resp.suggestions = [];
+      else if (conversational && !applied.effects.length && !checkedOption) {
+        resp.suggestions = resp.suggestions.filter((item) => item.present || item.text.toLowerCase() !== label.toLowerCase());
+      }
+    }
     w.npc = resp.speaker;
     w.turn++;
     records.push({
@@ -197,6 +223,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       model: r.model, promptVersion: r.promptVersion, usage: opts.extraUsage ? addUsage(r.usage, opts.extraUsage) : r.usage, degraded: r.degraded,
       ...(r.degraded ? { raw: r.rawText.slice(0, 8000) } : {}),
     });
+    if (arkham) deps.emit?.({ type: "beats", beats: records.flatMap((record) => record.beats) });
     return { resp, applied };
   };
 
@@ -312,11 +339,11 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     }
     case "choice": {
       if (combatEnabled && w.combat) throw new GameError("Идёт бой — выбери действие в бою.");
-      // Варианты — из последнего ответа мастера, где они были (клиент показывает те же).
+      // В Аркхэме новая сцена заменяет все прежние варианты, даже если новых нет.
       const recent = [...prior, ...records].reverse();
-      const last = recent.find((r) => r.suggestions?.length);
+      const last = arkham ? recent.find((r) => r.kind !== "lookup" && r.kind !== "checkOffer") : recent.find((r) => r.suggestions?.length);
       const pick = last?.suggestions?.[input.index];
-      if (!pick) throw new GameError("Этот вариант уже неактуален.");
+      if (!pick) throw new GameError(arkham ? "Эта попытка уже неактуальна." : "Этот вариант уже неактуален.", 409);
       let action = pick.text;
       const preRolls: TurnRecord["rolls"] = [];
       const check = pick.check?.caseCheck;

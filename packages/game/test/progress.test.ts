@@ -65,7 +65,10 @@ describe("полоса загрузки: трекер", () => {
 describe("новая игра с полосой загрузки", () => {
   it("прогресс приходит из потока рассуждений и текста, вторая попытка видна", async () => {
     const W = getWorld("arkham");
-    const caseJson = JSON.stringify(W.fallbackCase);
+    const draft = W.fallbackCase!;
+    const caseJson = JSON.stringify(draft);
+    const sources = ["Показание Лорейн", "Письмо Корделии", "Пометка Хоу", "Протокол Маллоя"].map((name) => ({ kind: "document", name }));
+    const editJson = JSON.stringify({ sources, twist: draft.twist });
     let call = 0;
     const provider: LlmProvider = {
       name: "p",
@@ -73,7 +76,7 @@ describe("новая игра с полосой загрузки", () => {
         call++;
         req.onReasoning?.(6000);
         req.onReasoning?.(18000);
-        const text = call === 1 ? "не JSON" : caseJson;
+        const text = call === 1 ? "не JSON" : call === 2 ? caseJson : editJson;
         req.onText?.(text, text);
         return { text, toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, cachedTokens: 0, costUsd: 0 }, model: "m", finishReason: "stop" };
       },
@@ -85,6 +88,7 @@ describe("новая игра с полосой загрузки", () => {
     expect(g.usedFallback).toBe(false);
     expect(seen[0]).toMatchObject({ phase: "thinking", label: W.ui.starting });
     expect(seen.some((p) => p.phase === "retry")).toBe(true);
+    expect(seen.some((p) => p.label === "Мастер сверяет улики")).toBe(true);
   });
 });
 
@@ -97,7 +101,11 @@ describe("свои в деле", () => {
       name: "p",
       async complete(req: CompletionRequest): Promise<CompletionResult> {
         prompts.push(String(req.messages[0]!.content));
-        const text = JSON.stringify(W.fallbackCase);
+        const draft = W.fallbackCase!;
+        const text = JSON.stringify(prompts.length === 1 ? draft : {
+          sources: ["Показание Лорейн", "Письмо Корделии", "Пометка Хоу", "Протокол Маллоя"].map((name) => ({ kind: "document", name })),
+          twist: draft.twist,
+        });
         return { text, toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, cachedTokens: 0, costUsd: 0 }, model: "m", finishReason: "stop" };
       },
     };

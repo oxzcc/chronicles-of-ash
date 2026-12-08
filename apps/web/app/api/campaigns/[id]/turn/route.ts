@@ -93,7 +93,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           // Фон новой локации — в очередь до рассказа; клиент показывает его, как только он готов.
           onArrive: async () => {
             try {
-              await ensureBackground(db, c.id, world, c.state.campaign);
+              await ensureBackground(db, c.id, world, c.state.campaign, { retryFailed: true });
               send("arrive", await arrivalView(db, c.state.campaign));
             } catch (e) {
               console.error("[images] arrive", e);
@@ -113,7 +113,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         turnNo, character: out.state.character, campaign: publicCampaign(out.state.campaign),
         turns: out.records.flatMap((r, i) => r.kind === "checkOffer" ? [] : [{
           turnNo: c.turnNo + i + 1, kind: r.kind, action: r.action, narration: r.narration, beats: r.beats, speaker: r.speaker, line: r.line,
-          rolls: r.rolls, suggestions: publicSuggestions(r.suggestions, world.id === "arkham"), combatEvents: r.combatEvents, effects: r.applied?.effects ?? [],
+          sceneExhausted: r.response?.sceneExhausted, rolls: r.rolls, suggestions: publicSuggestions(r.suggestions, world.id === "arkham"), combatEvents: r.combatEvents, effects: r.applied?.effects ?? [],
         }]),
         costUsd: out.records.reduce((s, r) => s + r.usage.costUsd, 0),
         scene: await sceneView(db, c.id, c.characterId, out.state.campaign),

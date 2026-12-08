@@ -113,8 +113,10 @@ export function progressTracker(o: { kind: GenKind; thinkingLabel: string; onPro
   let reasoningChars = 0;
   let text = "";
   let shown = 0;
+  let editing = false;
   let lastAt = -Infinity;
   const emit = (force = false) => {
+    if (editing) return;
     const t = now();
     if (!force && t - lastAt < (o.intervalMs ?? 250)) return;
     lastAt = t;
@@ -130,6 +132,10 @@ export function progressTracker(o: { kind: GenKind; thinkingLabel: string; onPro
     text(full: string) {
       text = full;
       emit();
+    },
+    edit() {
+      editing = true;
+      o.onProgress({ value: Math.max(shown, 0.92), phase: "writing", label: "Мастер сверяет улики", etaSec: null });
     },
     /** Новая попытка: рассуждения и текст — с нуля. */
     retry() {

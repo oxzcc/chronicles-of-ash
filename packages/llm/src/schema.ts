@@ -105,11 +105,20 @@ const emotionSchema = z
   })
   .catch(undefined);
 
+export const UNAVAILABLE_NARRATION = "Мастер на мгновение умолкает…";
+
+/** Служебный JSON иногда приходит даже внутри поля текста или в старом сохранении. */
+export function isStructuredNarration(text: string): boolean {
+  const stripped = text.trim().replace(/^```(?:json)?\s*/i, "");
+  return /^(?:\{\s*|\[\s*\{\s*)?"[\w-]+"\s*:/.test(stripped);
+}
+
 const BeatSchema = z
   .object({ speaker: z.string().nullable().catch(null).default(null), text: z.string().catch(""), finds: refsSchema.optional(), emotion: emotionSchema.optional() })
   .transform((b): Beat => {
     const speaker = b.speaker && b.speaker.trim() && !/^(рассказчик|мастер|narrator)$/i.test(b.speaker.trim()) ? b.speaker.trim().slice(0, 40) : null;
-    const beat: Beat = { speaker, text: (speaker ? unquote(b.text) : b.text.trim()).slice(0, 1500) };
+    const text = speaker && !isStructuredNarration(b.text) ? unquote(b.text) : b.text.trim();
+    const beat: Beat = { speaker, text: isStructuredNarration(text) ? "" : text.slice(0, 1500) };
     if (b.finds?.length) beat.refs = b.finds;
     if (speaker && b.emotion !== undefined) beat.emotion = b.emotion;
     return beat;
@@ -225,6 +234,7 @@ const rawResponseSchema = (r: Ruleset) => z.object({
   clues: idList(4, 8).default([]),
   reveal: idList(4, 80).default([]),
   suggestions: z.array(z.unknown()).catch([]).default([]),
+  sceneExhausted: z.boolean().catch(false).default(false),
   /** Память о людях: манера речи, сдвиг отношения, что сказал. Проверяет движок (applyNpcNotes). */
   npcs: z
     .array(z.unknown())
@@ -257,8 +267,8 @@ function buildGmResponseSchema(rules: Ruleset) {
   return rawResponseSchema(rules).transform((r) => {
     let beats = r.beats.map((b) => BeatSchema.safeParse(b)).flatMap((x) => (x.success && x.data.text ? [x.data] : [])).slice(0, 12);
     if (!beats.length && r.narration?.trim()) {
-      beats = r.narration.split(/\n\s*\n/).map((t) => ({ speaker: null, text: t.trim() })).filter((b) => b.text);
-      if (r.line?.trim()) beats.push({ speaker: r.speaker?.name ?? "Голос", text: unquote(r.line) });
+      beats = r.narration.split(/\n\s*\n/).map((t) => ({ speaker: null, text: t.trim() })).filter((b) => b.text && !isStructuredNarration(b.text));
+      if (r.line?.trim() && !isStructuredNarration(r.line)) beats.push({ speaker: r.speaker?.name ?? "Голос", text: unquote(r.line) });
     }
     const suggestions = r.suggestions
       .map((s) => SuggestionSchema.safeParse(s))
@@ -276,6 +286,7 @@ function buildGmResponseSchema(rules: Ruleset) {
       reveal: r.reveal,
       move: r.move,
       npcs: r.npcs,
+      sceneExhausted: r.sceneExhausted,
       suggestions,
     };
   });
@@ -342,12 +353,16 @@ export function parsePartialJson(text: string): unknown | null {
 export function partialBeats(text: string): Beat[] {
   const raw = parsePartialJson(text) as { beats?: unknown[]; narration?: unknown } | null;
   if (!raw) return [];
-  if (Array.isArray(raw.beats))
-    return raw.beats
-      .map((b) => BeatSchema.safeParse(b))
-      // Пометки мастера (refs) остаются: игра проверит их и превратит в подсветку, прежде чем отдать клиенту.
-      .flatMap((x) => (x.success && x.data.text ? [{ ...x.data, text: stripCjk(x.data.text) }] : []));
-  if (typeof raw.narration === "string" && raw.narration.trim()) return [{ speaker: null, text: stripCjk(raw.narration) }];
+  if (Array.isArray(raw.beats)) {
+    const beats: Beat[] = [];
+    for (const item of raw.beats.slice(0, 12)) {
+      const beat = BeatSchema.safeParse(item);
+      if (!beat.success || !beat.data.text) break;
+      beats.push({ ...beat.data, text: stripCjk(beat.data.text) });
+    }
+    return beats;
+  }
+  if (typeof raw.narration === "string" && raw.narration.trim() && !isStructuredNarration(raw.narration)) return [{ speaker: null, text: stripCjk(raw.narration) }];
   return [];
 }
 
@@ -394,6 +409,8 @@ export function parseGmResponse(text: string, rules: Ruleset): ParseResult {
     }
   }
   const beats = partialBeats(text);
-  const plain = beats.length ? beats : [{ speaker: null, text: stripCjk(text.replace(/```[a-z]*|```/g, "").replace(/[{}]/g, "").trim()).slice(0, 2000) || "Мастер на мгновение умолкает…" }];
+  const cleaned = stripCjk(text.replace(/^```[a-z]*\s*|```\s*$/gi, "").trim());
+  const prose = !raw && !isStructuredNarration(cleaned) && !/^(?:\{|\[)/.test(cleaned) ? cleaned : "";
+  const plain = beats.length ? beats : [{ speaker: null, text: prose.slice(0, 1500) || UNAVAILABLE_NARRATION }];
   return { ok: false, error: raw ? "JSON без реплик" : "ответ не является JSON", fallback: GmResponseSchema.parse({ beats: plain }) };
 }

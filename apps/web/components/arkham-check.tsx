@@ -23,11 +23,23 @@ function load(name:string) {
   return new Promise<void>((resolve,reject)=>{
     const script=document.createElement("script");
     script.src="/assets/novel/"+name;
-    script.onload=()=>resolve();
-    script.onerror=reject;
+    const fail = () => { clearTimeout(timeout); script.remove(); reject(new Error(`Не удалось загрузить ${name}`)); };
+    const timeout = window.setTimeout(fail, 5000);
+    script.onload = () => { clearTimeout(timeout); resolve(); };
+    script.onerror = fail;
     document.head.appendChild(script);
   });
 }
+function loadCheckDie() {
+  return loading ??= (window.createCheckDie ? Promise.resolve() :
+    ("THREE" in window ? Promise.resolve() : load("three.min.js")).then(() => load("dice.js")))
+    .then(() => Promise.race([
+      window.checkDieFontReady?.catch(() => undefined) ?? Promise.resolve(),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 800)),
+    ]))
+    .catch((error) => { loading = undefined; throw error; });
+}
+
 export function CheckDie({value,success,total}: {value:number|null;success?:boolean;total?:number}) {
   const host=useRef<HTMLDivElement>(null);
   const [rendered,setRendered]=useState(false);
@@ -39,8 +51,7 @@ export function CheckDie({value,success,total}: {value:number|null;success?:bool
     const reduced=document.documentElement.classList.contains("still")||matchMedia("(prefers-reduced-motion:reduce)").matches;
     const enter=()=>die?.hover(true,{reduced});
     const leave=()=>die?.hover(false,{reduced});
-    loading??=load("three.min.js").then(()=>load("dice.js")).then(()=>window.checkDieFontReady);
-    loading.then(async()=>{
+    loadCheckDie().then(async()=>{
       if(stopped)return;
       die=window.createCheckDie?.(node)??null;
       if(!die)return;
@@ -109,8 +120,7 @@ export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
         idle();
       },3000+Math.random()*7000);
     }
-    loading ??= load("three.min.js").then(()=>load("dice.js")).then(()=>window.checkDieFontReady);
-    loading.then(()=>{
+    loadCheckDie().then(()=>{
       if(disposed)return;
       die.current=window.createCheckDie?.(node)??null;
       idle();
@@ -174,8 +184,23 @@ export function CaseRoll({character,choice,roll,submit,cancel,finish}:{
       setPhase(outcome.success?"success":"failure");
       await wait(1500);
     }
-    play(roll).catch(()=>{node.textContent=String(roll.total);setPhase(roll.success?"success":"failure");return wait(1500)}).finally(()=>{if(!stopped)complete.current()});
-    return ()=>{stopped=true;clearTimeout(timer)};
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      clearTimeout(watchdog);
+      surface.parentElement?.querySelectorAll(".roll-flight").forEach((item) => item.remove());
+      complete.current();
+    };
+    // WebGL и requestAnimationFrame могут остановиться при потере контекста или в фоновой вкладке.
+    const watchdog = window.setTimeout(finish, 8500);
+    play(roll).catch(() => {
+      if (stopped) return;
+      setPhase(roll.success ? "success" : "failure");
+      if (!model) node.textContent = String(roll.total);
+      return wait(900);
+    }).finally(finish);
+    return () => { stopped = true; clearTimeout(timer); clearTimeout(watchdog); };
   },[node,loaded,roll,base,trained]);
 
   const result=phase==="success"||phase==="failure";

@@ -106,25 +106,39 @@ export const libraryTag = (world: World, type: LocationType) => {
  * Фон места (по умолчанию — текущего): ключевым местам — свой, остальным — из общей библиотеки по типу.
  * prefetch — заранее, для места, куда герой ещё не пришёл; при входе такой фон поднимается в начало очереди.
  */
-export async function ensureBackground(db: Db, campaignId: string, world: World, w: Campaign, o: { locId?: string; prefetch?: boolean } = {}) {
+export async function ensureBackground(db: Db, campaignId: string, world: World, w: Campaign, o: { locId?: string; prefetch?: boolean; retryFailed?: boolean } = {}) {
   const loc = locationById(w, o.locId ?? w.current);
   if (!loc) return;
-  if (loc.imageId) {
-    if (!o.prefetch) await promote(db, loc.imageId);
-    return;
-  }
   const seed = hashStr(campaignId + loc.id);
   const key = loc.id === w.target || loc.id === "L0";
+  let queuedId: string | undefined;
+  if (loc.imageId) {
+    if (!o.retryFailed) {
+      if (!o.prefetch) await promote(db, loc.imageId);
+      return;
+    }
+    const [current] = await db.select({ status: images.status, url: images.url }).from(images).where(eq(images.id, loc.imageId));
+    if (current?.status === "ready" && current.url) return;
+    if (current?.status === "queued" || current?.status === "working") queuedId = loc.imageId;
+  }
   if (!key) {
     const lib = await db
-      .select({ id: images.id })
+      .select({ id: images.id, status: images.status, url: images.url })
       .from(images)
       .where(and(eq(images.kind, "background"), sql`${images.tags} @> ARRAY[${libraryTag(world, loc.type)}]::text[]`, inArray(images.status, ["queued", "working", "ready"])))
       .orderBy(images.createdAt);
-    if (lib.length >= LIBRARY_PER_TYPE) {
-      loc.imageId = lib[seed % lib.length]!.id;
+    const ready = lib.filter((image) => image.status === "ready" && image.url);
+    const pending = lib.filter((image) => image.status === "queued" || image.status === "working");
+    const choices = ready.length ? ready : !queuedId && pending.length >= LIBRARY_PER_TYPE ? pending : [];
+    if (choices.length) {
+      loc.imageId = choices[seed % choices.length]!.id;
+      if (!o.prefetch && !ready.length) await promote(db, loc.imageId);
       return;
     }
+  }
+  if (queuedId) {
+    await promote(db, queuedId);
+    return;
   }
   loc.imageId = await enqueue(db, {
     kind: "background",
@@ -402,7 +416,7 @@ export async function arrivalView(db: Db, w: Campaign): Promise<{ location: stri
   const loc = locationById(w, w.current)!;
   if (!loc.imageId) return { location: loc.id, name: loc.name, locType: loc.type, imageId: null, image: null };
   const [row] = await db.select({ status: images.status, url: images.url }).from(images).where(eq(images.id, loc.imageId));
-  return { location: loc.id, name: loc.name, locType: loc.type, imageId: loc.imageId, image: row ?? null };
+  return { location: loc.id, name: loc.name, locType: loc.type, imageId: loc.imageId, image: row ? { ...row, imageId: loc.imageId } : null };
 }
 
 /**
@@ -415,10 +429,11 @@ export async function backgroundStatus(db: Db, campaignId: string, imageId: stri
     .select({ status: images.status, url: images.url })
     .from(images)
     .where(and(eq(images.id, imageId), eq(images.kind, "background"), sql`(${images.campaignId} IS NULL OR ${images.campaignId} = ${campaignId})`));
-  return row ?? null;
+  return row ? { ...row, imageId } : null;
 }
 
 export interface ImageView {
+  imageId?: string;
   status: string;
   url: string | null;
 }
@@ -440,7 +455,7 @@ export async function sceneView(db: Db, campaignId: string, characterId: string,
   const npcRows = await db.select({ name: npcs.name, key: npcs.nameKey, img: npcs.portraitImageId }).from(npcs).where(eq(npcs.campaignId, campaignId));
   const ids = [ch?.img, ...npcRows.map((n) => n.img), ...w.locations.map((l) => l.imageId)].filter((x): x is string => !!x);
   const rows = ids.length ? await db.select({ id: images.id, status: images.status, url: images.url }).from(images).where(inArray(images.id, ids)) : [];
-  const byId = new Map(rows.map((r) => [r.id, { status: r.status, url: r.url }]));
+  const byId = new Map(rows.map((r) => [r.id, { imageId: r.id, status: r.status, url: r.url }]));
   const view = (id?: string | null): ImageView | null => (id ? (byId.get(id) ?? null) : null);
   // Варианты лица: только для портретов этой сцены (герой и NPC кампании, свои — общие на мир).
   const bases = [ch?.img, ...npcRows.map((n) => n.img)].filter((x): x is string => !!x);

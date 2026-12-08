@@ -46,6 +46,16 @@ const NPC_DELAY_MS = 4000;
 const HERO_LINE_MS = 1200;
 const twoDigits = (n: number) => String(n).padStart(2, "0");
 
+function mergeScene(before: SceneView, next: SceneView): SceneView {
+  const locations = { ...before.locations };
+  for (const [id, image] of Object.entries(next.locations)) {
+    const previous = locations[id];
+    if (previous?.status === "ready" && previous.url && image.imageId === previous.imageId && !image.url) continue;
+    locations[id] = image;
+  }
+  return { ...next, locations };
+}
+
 /** Портрет NPC по имени: точно или по похожему имени («Эзра» = «Эзра Кроу») — так же, как сервер. */
 function npcView(scene: SceneView | undefined, name: string | null | undefined) {
   if (!scene || !name) return undefined;
@@ -128,13 +138,15 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const [preparingClose, setPreparingClose] = useState(false);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
+  const [failedBackgrounds, setFailedBackgrounds] = useState<ReadonlySet<string>>(() => new Set());
+  const warmedImages = useRef(new Map<string, HTMLImageElement>());
   const busy = live !== null || preparingClose;
   const started = useRef(false);
   const [tools, setTools] = useState(false);
   useEffect(() => {
     document.documentElement.classList.toggle("still", localStorage.getItem("arkham-motion") === "off");
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (panel === "hero" || panel === "quest") return;
       else if (tools) setTools(false);
       else if (!panel && !busy && (closing === "confirm" || closing === "answers")) setClosing(null);
@@ -197,12 +209,13 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       // Начало и переход: заставка сразу, ещё до ответа сервера.
       const dest = input.kind === "travel" ? input.to : input.kind === "leave" ? CASE_HUB_ID : input.kind === "start" ? view?.campaign.current : undefined;
       const loc = dest && view ? locationById(view.campaign, dest) : undefined;
+      if (loc) setFailedBackgrounds(new Set());
       setEnter(loc ? { to: loc.id, name: loc.name, type: loc.type, phase: "title", imageId: null } : null);
       const begin = () => setLive({ label, kind: input.kind === "confirmCheck" ? "action" : input.kind, beats: [], waiting: waitingLabel(input.kind), rolls: [], combatEvents: [] });
       if (!manualCheck && !cancelsCheck) begin();
       const pending: TurnStreamEvent[] = [];
       const apply: Parameters<typeof streamTurn>[2] = (e) => {
-        if (e.type === "beats") setLive((l) => l && { ...l, beats: e.beats });
+        if (e.type === "beats") setLive((l) => l && (!view?.campaign.case || e.beats.length >= l.beats.length) ? { ...l, beats: e.beats } : l);
         else if (e.type === "arrive") {
           // Переход по рассказу (мастер довёл героя до другого места посреди хода): без заставки — сразу новая сцена.
           setEnter((x) => (x ? (x.to === e.location ? { ...x, imageId: e.imageId } : x) : { to: e.location, name: e.name, type: e.locType, phase: "open", imageId: e.imageId }));
@@ -222,7 +235,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           setLive((l) => l && { ...l, done: true });
           if (e.turns.length) setBatch(e.turns);
           else { setReadThrough(readThrough); setCursor(cursor); }
-          setView((v) => v && { ...v, turnNo: e.turnNo, character: e.character, campaign: e.campaign, turns: [...v.turns, ...e.turns], costUsd: v.costUsd + e.costUsd, scene: e.scene });
+          setView((v) => v && { ...v, turnNo: e.turnNo, character: e.character, campaign: e.campaign, turns: [...v.turns, ...e.turns], costUsd: v.costUsd + e.costUsd, scene: mergeScene(v.scene, e.scene) });
           if (input.kind === "action") setText("");
         } else if (e.type === "error") {
           setError(e.message);
@@ -254,11 +267,30 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           });
         }
       }).catch((err) => {
-        setError((err as Error).message);
+        setError(err instanceof Error && err.name === "TimeoutError" ? "Ход не успел завершиться. Можно повторить действие." : (err as Error).message);
         setEnter(null);
       });
       await diceQueue.current;
       resume();
+      if (!succeeded && view?.campaign.case) {
+        // done мог потеряться после того, как сервер успел сохранить ход.
+        const fresh = await api<CampaignView>(`/api/campaigns/${id}`, undefined, AbortSignal.timeout(5000)).catch(() => null);
+        if (fresh && (fresh.turnNo > view.turnNo || fresh.campaign.case?.pendingCheck?.id !== view.campaign.case?.pendingCheck?.id)) {
+          const newTurns = fresh.turns.filter((turn) => turn.turnNo > view.turnNo);
+          setView(fresh);
+          if (newTurns.length) {
+            setBatch(newTurns);
+            setReadThrough(0);
+            setCursor(0);
+          } else {
+            setReadThrough(readThrough);
+            setCursor(cursor);
+          }
+          if (input.kind === "action") setText("");
+          setError("");
+          succeeded = true;
+        }
+      }
       setLive(null);
       sending.current = false;
       if (!succeeded && manualCheck) {
@@ -393,26 +425,40 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
     const speakers = all.map((b) => npcView(scene, b.speaker));
     const foe = combat ? npcView(scene, foeOf(combat)?.name) : undefined;
     // Варианты лица (эмоции, состояние героя) тоже приходят опросом.
-    return !!scene.variantsPending || [bg, npc, foe, scene.hero, ...speakers].some((x) => x && (x.status === "queued" || x.status === "working"));
-  }, [view, scene, all, enter?.to, combat]);
+    return (!bg && !!enter?.imageId) || !!scene.variantsPending || [bg, npc, foe, scene.hero, ...speakers].some((x) => x && (x.status === "queued" || x.status === "working"));
+  }, [view, scene, all, enter?.to, enter?.imageId, combat]);
   // Пока ход не сохранён, сервер не знает фон новой локации — передаём его явно.
   const sceneUrl = `/api/campaigns/${id}/scene` + (enter?.imageId ? `?loc=${encodeURIComponent(enter.to)}&bg=${enter.imageId}` : "");
   useEffect(() => {
     if (!pending) return;
-    const t = setInterval(() => {
-      api<SceneView>(sceneUrl)
-        // Фоны не пропадают: ответ без ещё не сохранённой локации не должен затереть её.
-        .then((s) => setView((v) => v && { ...v, scene: { ...s, locations: { ...v.scene.locations, ...s.locations } } }))
-        .catch(() => undefined);
-    }, 1000);
-    return () => clearInterval(t);
+    let stopped = false;
+    let running = false;
+    const refresh = async () => {
+      if (running) return;
+      running = true;
+      const next = await api<SceneView>(sceneUrl, undefined, AbortSignal.timeout(5000)).catch(() => null);
+      if (!stopped && next) setView((v) => v && { ...v, scene: mergeScene(v.scene, next) });
+      running = false;
+    };
+    void refresh();
+    const t = setInterval(refresh, 1000);
+    return () => { stopped = true; clearInterval(t); };
   }, [pending, sceneUrl]);
 
-  // Готовые варианты лица — в кэш браузера заранее: эмоция появляется сразу, а не по мере загрузки.
+  // Готовые фоны и варианты лиц загружаются в кэш до того, как понадобятся на сцене.
   useEffect(() => {
     if (!scene) return;
-    const urls = [...Object.values(scene.heroMoods ?? {}), ...Object.values(scene.npcs).flatMap((n) => Object.values(n.emotions ?? {}))];
-    for (const u of urls) new Image().src = u;
+    const urls = [
+      ...Object.values(scene.locations).flatMap((image) => image.status === "ready" && image.url ? [image.url] : []),
+      ...Object.values(scene.heroMoods ?? {}),
+      ...Object.values(scene.npcs).flatMap((n) => Object.values(n.emotions ?? {})),
+    ];
+    for (const url of urls) {
+      if (warmedImages.current.has(url)) continue;
+      const image = new Image();
+      warmedImages.current.set(url, image);
+      image.src = url;
+    }
   }, [scene]);
 
   if (!view) return <main className="wrap">{error ? <p className="error">{error}</p> : <p className="muted">Открываю летопись…</p>}</main>;
@@ -424,7 +470,14 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   // Ответы и развязка — отдельная сцена в кабинете, а не панель поверх текущего диалога.
   const place = closureActive && office ? office : enter ? { name: enter.name, type: enter.type } : here;
   const sceneLocation = closureActive && office ? office.id : (enter?.to ?? w.current);
-  const bgUrl = scene?.locations[sceneLocation]?.url ?? (closureActive ? "/assets/novel/office.png" : undefined);
+  const background = scene?.locations[sceneLocation];
+  const availableBackground = background?.status === "ready" ? background.url : null;
+  const nearbyBackground = w.case && w.locations
+    .filter((location) => location.id !== sceneLocation && location.type === place.type)
+    .map((location) => scene?.locations[location.id])
+    .find((image) => image?.status === "ready" && image.url && !failedBackgrounds.has(image.url));
+  const bgUrl = availableBackground && !failedBackgrounds.has(availableBackground) ? availableBackground
+    : nearbyBackground ? nearbyBackground.url : closureActive || (w.case && place.type === "office") ? "/assets/novel/office.png" : undefined;
   const titleCard = !closureActive && enter?.phase === "title";
   const beat = beats[Math.min(cursor, beats.length - 1)];
   // Кадр героя: говорит он сам, на сцене остаётся собеседник — приглушённо, как при голосе рассказчика.
@@ -459,10 +512,11 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
     : w.case?.people.find(person => speakerName && matchName(speakerName, [person.name]) === 0)?.role;
   const foe = combat ? foeOf(combat) : undefined;
   const foeImg = npcView(scene, foe?.name);
-  const lastWithSuggestions = [...view.turns].reverse().find((t) => t.suggestions.length);
-  const latestSceneTurn = view.turns.at(-1);
-  const stalePush = lastWithSuggestions !== latestSceneTurn && lastWithSuggestions?.suggestions.some((item) => item.check?.raisedStakes);
-  const suggestions = !combat && !stalePush && lastWithSuggestions ? lastWithSuggestions.suggestions : [];
+  const latestSceneTurn = w.case
+    ? view.turns.findLast((turn) => turn.kind !== "lookup" && turn.kind !== "checkOffer")
+    : view.turns.findLast((turn) => turn.suggestions.length);
+  const sceneExhausted = !!w.case && !!latestSceneTurn?.sceneExhausted;
+  const suggestions = !combat && !sceneExhausted ? latestSceneTurn?.suggestions ?? [] : [];
   const atHub = w.current === CASE_HUB_ID;
   // Перечитывание уже пройденных сегментов не скрывает доступные действия.
   const caseDialogue = !!w.case && !atHub && !combat && !closureActive;
@@ -511,7 +565,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       onPointerMove={moveScene}
       onPointerLeave={resetScene}
     >
-      {bgUrl ? <img className="vn-bg" key={bgUrl} src={bgUrl} alt="" /> : <div className="vn-bg vn-bg-empty" />}
+      {bgUrl ? <img className="vn-bg" key={bgUrl} src={bgUrl} alt="" onError={() => setFailedBackgrounds((previous) => previous.has(bgUrl) ? previous : new Set([...previous, bgUrl]))} /> : <div className="vn-bg vn-bg-empty" />}
       <div className="vn-shade" />
       {closing === "answers" && <OfficeLight />}
       {w.case && <><div className="scene-fog" aria-hidden="true" /><div className="scene-glow" aria-hidden="true" /><div className="scene-vignette" aria-hidden="true" /><div className="scene-grime" aria-hidden="true" /></>}
@@ -537,10 +591,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           <SceneTools c={c} tools={tools} toggle={() => setTools(!tools)}
             open={target => {
               setTools(false);
-              if (target === "quest" && closureActive) {
-                if (closing !== "answers" || busy) return;
-                setClosing(null);
-              }
+              if (target === "quest" && closureActive && (closing !== "answers" || busy)) return;
               setPanel(target);
             }}
             locked={closureActive || busy || !!combat} />
@@ -647,7 +698,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
                 }}
               />
             )}
-            <form
+            {!sceneExhausted && <form
               className={`vn-free ${w.case ? "action-form" : ""}`}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -661,7 +712,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
               <button className={w.case ? "texture-button primary" : "btn"} disabled={!text.trim()}>
                 {w.case ? "Отправить" : "Действовать"}
               </button>
-            </form>
+            </form>}
           </div>
         )}
       </section>
@@ -699,7 +750,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           open={panel === "quest"}
           onOpenChange={(open) => { if (!open) setPanel(null); }}
           w={w}
-          busy={busy}
+          busy={busy || closing === "answers"}
           checks={checks} onCheck={(key,done) => setChecks(prev => ({...prev,[key]:done}))}
           selectedClue={selectedClue}
           onSelectClue={setSelectedClue}

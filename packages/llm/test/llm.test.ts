@@ -52,6 +52,15 @@ describe("разбор ответа мастера", () => {
     const objs = parseGmResponse('{"beats":[{"speaker":null,"text":"Тьма."}],"clues":[{"id":"c5","text":"книга"},"c6",{"text":"без id"},null],"reveal":[{"ref":"Бакалея Финнегана"}]}', R);
     expect(objs.ok && [objs.value.clues, objs.value.reveal]).toEqual([["c5", "c6"], ["Бакалея Финнегана"]]);
   });
+  it("служебные поля и оборванный JSON не становятся репликой", () => {
+    const wire = '{"recommendations":[{"query":"","reason":"текст"}';
+    const broken = parseGmResponse(wire, R);
+    expect(broken.ok).toBe(false);
+    if (!broken.ok) expect(broken.fallback.beats[0]!.text).not.toMatch(/recommendations|query|reason/);
+    const embedded = parseGmResponse(JSON.stringify({ beats: [{ text: '"recommendations": ["поле"]' }, { text: "Тишина." }] }), R);
+    expect(embedded.ok && embedded.value.beats.map((beat) => beat.text)).toEqual(["Тишина."]);
+    expect(partialBeats('{"beats":[{"speaker":null},{"speaker":null,"text":"Вторая"}]}')).toEqual([]);
+  });
   it("старый формат narration + line превращается в реплики", () => {
     const r = parseGmResponse('{"narration":"Дверь скрипит.\\n\\nВходит стражник.","speaker":{"name":"Вейл"},"line":"Бумаги!"}', R);
     expect(r.ok && r.value.beats).toEqual([{ speaker: null, text: "Дверь скрипит." }, { speaker: null, text: "Входит стражник." }, { speaker: "Вейл", text: "Бумаги!" }]);
@@ -241,7 +250,7 @@ describe("промпты по мирам", () => {
     expect(a).toContain("ПОСТОЯННЫЕ ЛИЦА:");
     expect(a).toContain(`доктор Сайлас Уэйкфилд (наставник, отставной профессор антропологии): ${arkham.cast!.mentor.look}.`);
     expect(gmRules(world)).not.toContain("ПОСТОЯННЫЕ ЛИЦА");
-    expect(promptVersion(arkham)).toBe("gm-10+arkham-9");
+    expect(promptVersion(arkham)).toBe("gm-10+arkham-10");
     expect(promptVersion(world)).toBe("gm-10");
     expect(rollCheckTool(arkham.rules).parameters).toMatchObject({ properties: { skill: { enum: expect.arrayContaining(["Психология", "Оккультизм"]) } } });
     expect(JSON.stringify(rollCheckTool(arkham.rules))).not.toContain("Магия");
@@ -260,13 +269,13 @@ describe("промпты по мирам", () => {
     const camp = layoutCampaign(arkham.rules, arkham.fallbackQuest, "s");
     const r = await runNarratorTurn({ world: arkham, provider: new FakeProvider(), model: "fake", worldBible: "", scene: { character: hero, campaign: camp, history: [], action: "Осматриваюсь" }, rng: mulberry32(2) });
     expect(r.response.speaker?.name).toBe("Сержант Маллой");
-    expect(r.promptVersion).toBe("gm-10+arkham-9");
+    expect(r.promptVersion).toBe("gm-10+arkham-10");
   });
 });
 
 describe("дело в промптах", () => {
   const arkham = getWorld("arkham");
-  it("мастер видит разгадку, улики с id и неизвестные места; в JSON — clues и reveal", async () => {
+  it("мастер видит текущие и найденные улики, разгадку получает после закрытия", async () => {
     const { gmRules, narratorUserPrompt, layoutCase } = { ...(await import("../src/index")), ...(await import("@ash/engine")) };
     expect(gmRules(arkham)).toContain("ДЕЛО:");
     expect(gmRules(arkham)).toContain('"clues":[],"reveal":[]');
@@ -277,8 +286,12 @@ describe("дело в промптах", () => {
     const hero = createCharacter(arkham.rules, { world: "arkham", phobia: "Темнота", name: "Уолтер", gender: "m", race: "human", cls: "detective", base: { ...arkham.rules.recommended.detective! }, skills: ["Внимательность", "Психология"] }, mulberry32(1));
     const w = layoutCase(arkham.rules, arkham.fallbackCase!, "s");
     const p = narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "Осматриваю" });
-    expect(p).toContain("Разгадка: Корделию Вейл отравил");
-    expect(p).toContain("[c1] Дом Вейлов на Сосновой улице (L1) — не найдена, ключевая");
+    expect(p).not.toContain(w.case!.truth);
+    expect(p).not.toContain("[c1]");
+    w.current = "L1";
+    const inHouse = narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "Осматриваю чашку" });
+    expect(inHouse).toContain("[c1] Дом Вейлов на Сосновой улице (L1) — не найдена, ключевая");
+    expect(inHouse).not.toContain("[c6]");
     expect(p).toMatch(/Места, о которых герой ещё не знает: Бакалея Финнегана \(L4/);
     expect(p).toContain("из текущей сцены — никак; выход на улицу выполняет игра");
     expect(p).toContain("никуда через рассказ");
@@ -310,7 +323,7 @@ describe("люди и тайны в промптах", () => {
   });
   it("в сцене — карточки собеседника и названных людей; в деле — тайны жителей и поворот только после порога", async () => {
     const { narratorUserPrompt, peopleCards, gmRules } = await import("../src/index");
-    const { layoutCase, applyNpcNotes } = await import("@ash/engine");
+    const { closeCase, layoutCase, applyNpcNotes } = await import("@ash/engine");
     const hero = createCharacter(arkham.rules, { world: "arkham", phobia: "Темнота", name: "Уолтер", gender: "m", race: "human", cls: "detective", base: { ...arkham.rules.recommended.detective! }, skills: ["Внимательность", "Психология"] }, mulberry32(1));
     const w = layoutCase(arkham.rules, arkham.fallbackCase!, "s");
     applyNpcNotes(w, [{ name: "Кит Ларкин", role: "племянник" }], [{ name: "Кит", voice: "развязно, с усмешкой", attitude: -1, told: ["к тёте в тот вечер не заходил"] }]);
@@ -320,12 +333,22 @@ describe("люди и тайны в промптах", () => {
     expect(peopleCards(w, "Осматриваюсь")).not.toContain("Кит");
     const p = narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "Спрашиваю про Кита" });
     expect(p).toContain("ЛЮДИ, КОТОРЫХ ГЕРОЙ УЖЕ ВСТРЕЧАЛ");
-    expect(p).toMatch(/Кит Ларкин — племянник покойной .*лжёт: «В тот вечер к тёте не заходил/);
+    expect(p).not.toContain("лжёт: «В тот вечер к тёте не заходил");
+    const malloy = w.case!.people.find((person) => person.name === "Деннис Маллой")!;
+    expect(p).not.toContain(malloy.secret);
+    const questioned = narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "Спрашиваю про протокол", questioned: malloy.name });
+    expect(questioned).toContain(malloy.secret);
+    w.current = "L4";
+    expect(narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "Спрашиваю про чай" })).toMatch(/Кит Ларкин — племянник покойной .*лжёт: «В тот вечер к тёте не заходил/);
     expect(p).not.toContain("ПОВОРОТ");
     w.case!.twistAt = w.turn;
     expect(narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "Жду" })).toContain("ПОВОРОТ — наступает сейчас");
     w.turn += 3;
     expect(narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "Жду" })).toContain("Поворот уже случился");
+    closeCase(w, [{ id: "a1", answer: "Кит", verdict: "right" }]);
+    const closing = narratorUserPrompt(arkham, { character: hero, campaign: w, history: [], action: "[Дело закрыто]" });
+    expect(closing).toContain(w.case!.truth);
+    expect(closing).not.toContain(w.case!.twist);
     expect(gmRules(arkham)).toContain("ПАМЯТЬ О ЛЮДЯХ");
   });
 });

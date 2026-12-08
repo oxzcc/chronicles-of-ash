@@ -14,14 +14,25 @@ describe("дело: раскладка", () => {
     const w = fresh();
     const c = w.case!;
     expect(c.clues.filter((x) => !x.requires)).toHaveLength(8);
-    expect(c.clues.filter((x) => x.requires).map((x) => x.requires)).toEqual([["c1", "c2", "c3"], ["c4", "c6"]]);
+    expect(c.clues.filter((x) => x.requires).map((x) => x.requires)).toEqual([["c1", "c2", "c4"], ["c5", "c7", "c8"]]);
     expect(c.questions.map((q) => q.points)).toEqual([20, 10, 10]);
     // Старт, общественные (участок, морг, библиотека), дом Вейлов и служебная улица; бар, особняк Хоу и подвал — нет.
     expect(c.known.sort()).toEqual([CASE_HUB_ID, "L0", "L1", "L2", "L3", "L6"]);
     expect(w.locations.find((l) => l.id === CASE_HUB_ID)).toMatchObject({ name: "Улицы Аркхэма", type: "street" });
-    expect(c.par).toBe(4); // Дом Вейлов, морг, бар, особняк Хоу
+    expect(c.par).toBe(4); // Дом Вейлов, морг, особняк Хоу, мельница
     expect(c.limit).toBe(10);
     expect(w.target).toBe("");
+  });
+  it("считает доказательствами только существующие ключевые улики и скрывает ссылки от игрока", () => {
+    const questions = [
+      { text: "Кто?", answer: "Ответ", evidence: [2, 4] },
+      { text: "Что?", answer: "Ответ", evidence: [3] },
+      { text: "Где?", answer: "Ответ", evidence: [1, 2] },
+    ];
+    const [_, ...rest] = seed.clues as unknown[];
+    const campaign = layoutCase(R, { ...seed, clues: [null, ...rest], questions }, "proof");
+    expect(campaign.case!.questions.map((question) => question.evidence)).toEqual([["c1", "c3"], undefined, undefined]);
+    expect(publicCampaign(campaign).case!.questions[0]).not.toHaveProperty("evidence");
   });
   it("жители: пол и внешность — для портретов заранее; битые поля отбрасываются", () => {
     const people = [
@@ -117,11 +128,13 @@ describe("дело: ходы", () => {
   it("вывод доступен, когда найдены все его улики", () => {
     const w = fresh();
     expect(deductionCandidates(w)).toHaveLength(0);
-    for (const id of ["c1", "c2", "c3"]) w.case!.clues.find((x) => x.id === id)!.found = true;
+    for (const id of ["c1", "c2", "c4"]) w.case!.clues.find((x) => x.id === id)!.found = true;
     expect(deductionCandidates(w).map((d) => d.id)).toEqual(["c9"]);
     markDeduction(w, "c9");
     expect(deductionCandidates(w)).toHaveLength(0);
     expect(() => markDeduction(w, "c10")).toThrow();
+    for (const id of ["c5", "c7", "c8"]) w.case!.clues.find((x) => x.id === id)!.found = true;
+    expect(deductionCandidates(w).map((d) => d.id)).toEqual(["c10"]);
   });
   it("потерянный рассудок стоит очков", () => {
     const w = fresh();
@@ -150,7 +163,8 @@ describe("дело: тайны жителей, поворот, предъявл�
     const kit = c.people.find((p) => p.name === "Кит Ларкин")!;
     expect(kit).toMatchObject({ motive: expect.stringMatching(/бутлегерами/), alibi: expect.any(String), secret: expect.stringMatching(/Отравил/), lie: { text: expect.any(String), breaks: "c1" } });
     expect(c.people.find((p) => p.name === "Хэтти Колдуэлл")!.lie).toBeUndefined();
-    expect(c.twist).toMatch(/реки/);
+    expect(c.people.find((p) => p.name === "Арчибальд Хоу")!.lie?.breaks).toBe("c6");
+    expect(c.twist).toMatch(/после мельничного звона паромщик услышал .* собственный голос/);
     // Номер улики вне списка — ложь есть, опровергнуть нечем.
     const seed = { ...W.fallbackCase!, people: [{ name: "Икс", role: "?", at: 1, lie: { text: "не был", breaks: 99 } }] } as CaseSeed;
     expect(layoutCase(R, seed, "s").case!.people[0]!.lie).toEqual({ text: "не был" });

@@ -100,8 +100,15 @@ export function ArkhamDossier({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="arkham-overlay book-veil" />
-        <Dialog.Content className={`arkham-dossier dossier-${tab}`}>
+        <Dialog.Content className={`arkham-dossier dossier-${tab}`} onEscapeKeyDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onOpenChange(false);
+        }}>
           <div className="book-surface" />
+          <Dialog.Close className="icon-button close-button" aria-label="Закрыть досье">
+            <X size={22} strokeWidth={1.35} />
+          </Dialog.Close>
           <Book />
           <aside className="dossier-rail">
             <section className="journal-summary">
@@ -161,9 +168,6 @@ export function ArkhamDossier({
                 <Dialog.Title>{w.questTitle}</Dialog.Title>
                 <Dialog.Description>Найденное, услышанное и записанное следователем</Dialog.Description>
               </div>
-              <Dialog.Close className="icon-button close-button" aria-label="Закрыть досье">
-                <X size={22} strokeWidth={1.35} />
-              </Dialog.Close>
             </header>
             <div className="paper-divider" aria-hidden="true" />
 

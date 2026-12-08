@@ -18,6 +18,7 @@ export interface TurnView {
   line: string;
   rolls: CheckResult[];
   suggestions: Suggestion[];
+  sceneExhausted?: boolean;
   combatEvents: CombatEvent[];
   /** Что изменил ход: улики, адреса, рассудок, деньги, предметы — плашки в сцене и в истории. */
   effects: TurnEffect[];
@@ -45,8 +46,8 @@ export type TurnStreamEvent =
   | { type: "done"; turnNo: number; character: Character; campaign: PublicCampaign; turns: TurnView[]; costUsd: number; scene: SceneView }
   | { type: "error"; message: string };
 
-export async function api<T>(url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, body === undefined ? undefined : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+export async function api<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, body === undefined ? { signal } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? `Ошибка ${res.status}`);
   return data as T;
@@ -60,11 +61,16 @@ export type CreateStreamEvent =
 
 /** POST с ответом по SSE: каждое событие отдаётся в onEvent по мере прихода. */
 export async function streamTurn(url: string, body: unknown, onEvent: (e: TurnStreamEvent) => void): Promise<void> {
-  return streamSse<TurnStreamEvent>(url, body, onEvent);
+  let terminal = false;
+  await streamSse<TurnStreamEvent>(url, body, (event) => {
+    if (event.type === "done" || event.type === "error") terminal = true;
+    onEvent(event);
+  }, AbortSignal.timeout(125_000));
+  if (!terminal) throw new Error("Связь прервалась до завершения хода. Можно повторить действие.");
 }
 
-export async function streamSse<E extends { type: string }>(url: string, body: unknown, onEvent: (e: E) => void): Promise<void> {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(body) });
+export async function streamSse<E extends { type: string }>(url: string, body: unknown, onEvent: (e: E) => void, signal?: AbortSignal): Promise<void> {
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(body), signal });
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     onEvent({ type: "error", message: data.error ?? `Ошибка ${res.status}` } as unknown as E);
@@ -84,9 +90,11 @@ export async function streamSse<E extends { type: string }>(url: string, body: u
       const type = /^event: (.+)$/m.exec(block)?.[1];
       const data = /^data: (.+)$/m.exec(block)?.[1];
       if (!type || !data) continue;
+      let event: E;
       try {
-        onEvent({ ...JSON.parse(data), type } as E);
-      } catch {}
+        event = { ...JSON.parse(data), type } as E;
+      } catch { continue; }
+      onEvent(event);
     }
   }
 }

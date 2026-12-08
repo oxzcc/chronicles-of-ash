@@ -57,6 +57,8 @@ export interface CaseQuestion {
   /** Правильный ответ — только для оценки и для разбора после закрытия. */
   answer: string;
   points: number;
+  /** Какие ключевые улики подтверждают ответ. Только для разбора дела. */
+  evidence?: string[];
 }
 
 export interface NewspaperArticle {
@@ -114,6 +116,7 @@ export interface CaseState {
 /** Сырое дело от модели — до проверки. Места — как у квеста, ссылки — индексами мест и улик. */
 export interface CaseSeed extends QuestSeed {
   truth?: unknown;
+  facts?: unknown;
   people?: unknown;
   clues?: unknown;
   deductions?: unknown;
@@ -161,12 +164,16 @@ export function layoutCase(r: Ruleset, seed: CaseSeed, layoutSeed: string): Camp
   if (!truth) throw new Error("Case needs a truth");
 
   const clues: CaseClue[] = [];
-  for (const c of arr(seed.clues).slice(0, CASE_LIMITS.clues[1]) as any[]) {
+  const indexedClues = new Map<number, CaseClue>();
+  const rawClues = arr(seed.clues).slice(0, CASE_LIMITS.clues[1]) as any[];
+  for (const [i, c] of rawClues.entries()) {
     const at = idx(c?.at, n);
     const text = str(c?.text, 300);
     if (at === null || !text) continue;
     const title = str(c?.title, 60);
-    clues.push({ id: `c${clues.length + 1}`, text, ...(title ? { title } : {}), at: loc(at), key: c?.key === true, found: false });
+    const clue = { id: `c${clues.length + 1}`, text, ...(title ? { title } : {}), at: loc(at), key: c?.key === true, found: false };
+    indexedClues.set(i + 1, clue);
+    clues.push(clue);
   }
   if (clues.length < CASE_LIMITS.clues[0]) throw new Error(`Case needs at least ${CASE_LIMITS.clues[0]} clues`);
   // Ключевые улики нужны всегда: если модель не отметила ни одной — ключевые первые три.
@@ -207,7 +214,12 @@ export function layoutCase(r: Ruleset, seed: CaseSeed, layoutSeed: string): Camp
     const text = str(q?.text, 200);
     const answer = str(q?.answer, 400);
     if (!text || !answer) continue;
-    questions.push({ id: `a${questions.length + 1}`, text, answer, points: questions.length ? CASE_LIMITS.otherPoints : CASE_LIMITS.mainPoints });
+    const question: CaseQuestion = { id: `a${questions.length + 1}`, text, answer, points: questions.length ? CASE_LIMITS.otherPoints : CASE_LIMITS.mainPoints };
+    const evidence = arr(q?.evidence).map((i) => typeof i === "number" ? indexedClues.get(i) : undefined);
+    if (evidence.length >= 1 && evidence.length <= 3 && evidence.every((clue) => clue?.key)) {
+      question.evidence = [...new Set(evidence.map((clue) => clue!.id))];
+    }
+    questions.push(question);
   }
   if (questions.length < CASE_LIMITS.questions[0]) throw new Error("Case needs questions");
 

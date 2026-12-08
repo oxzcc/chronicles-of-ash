@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { campaigns, characters, turns, users, type Db } from "@ash/db";
 import type { Campaign, CaseState, Character, TurnEffect } from "@ash/engine";
-import type { Tier } from "@ash/llm";
+import { beatsText, isStructuredNarration, UNAVAILABLE_NARRATION, type Tier } from "@ash/llm";
 import { DEFAULT_WORLD } from "@ash/worlds";
 import { HISTORY_WINDOW } from "./history";
 import { GameError, type GameState, type TurnRecord } from "./types";
@@ -42,19 +42,24 @@ export interface LoadedCampaign {
 export type TurnRow = Pick<TurnRecord, "kind" | "action" | "narration" | "beats" | "speaker" | "line" | "rolls" | "suggestions"> & {
   turnNo: number;
   combatEvents: TurnRecord["combatEvents"];
+  sceneExhausted?: boolean;
   /** Что изменил ход — плашки для игрока. У ходов до плашек — пусто. */
   effects: TurnEffect[];
   createdAt: Date;
 };
 
 function toRow(t: typeof turns.$inferSelect): TurnRow {
-  const resp = (t.response ?? {}) as { beats?: TurnRecord["beats"]; suggestions?: (string | TurnRecord["suggestions"][number])[]; combatEvents?: TurnRecord["combatEvents"] };
+  const resp = (t.response ?? {}) as { beats?: TurnRecord["beats"]; suggestions?: (string | TurnRecord["suggestions"][number])[]; combatEvents?: TurnRecord["combatEvents"]; sceneExhausted?: boolean };
   // Ходы до gm-2: текст без реплик, варианты строками.
-  const beats = resp.beats ?? (t.narration && t.kind !== "combat"
+  const originalBeats = resp.beats ?? (t.narration && t.kind !== "combat"
     ? [...t.narration.split(/\n\s*\n/).map((text) => ({ speaker: null, text })), ...(t.line ? [{ speaker: t.speaker ?? "Голос", text: t.line }] : [])]
     : []);
+  const corrupted = originalBeats.some((beat) => isStructuredNarration(beat.text)) || isStructuredNarration(t.narration);
+  const beats = corrupted ? originalBeats.filter((beat) => !isStructuredNarration(beat.text)) : originalBeats;
+  if (corrupted && !beats.length) beats.push({ speaker: null, text: UNAVAILABLE_NARRATION });
   return {
-    turnNo: t.turnNo, kind: t.kind as TurnRow["kind"], action: t.action, narration: t.narration,
+    turnNo: t.turnNo, kind: t.kind as TurnRow["kind"], action: t.action, narration: corrupted ? beatsText(beats) : t.narration,
+    sceneExhausted: resp.sceneExhausted,
     beats, speaker: t.speaker, line: t.line ?? "", rolls: t.rolls ?? [],
     suggestions: (resp.suggestions ?? []).map((x) => (typeof x === "string" ? { text: x } : x)), combatEvents: resp.combatEvents ?? [],
     effects: ((t.applied ?? null) as { effects?: TurnEffect[] } | null)?.effects ?? [], createdAt: t.createdAt,

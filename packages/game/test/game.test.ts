@@ -35,6 +35,38 @@ const dpsFake = () => deps();
 const deps0 = deps;
 
 describe("новая игра", () => {
+  function editedProof(text?: string) {
+    const seed = getWorld("arkham").fallbackCase!;
+    return {
+      sources: [text ?? "Показание Лорейн", "Письмо Корделии", "Пометка Хоу", "Протокол Маллоя"].map((name) => ({ kind: "document", name })),
+      twist: seed.twist,
+    };
+  }
+  it("запрашивает новое дело, если модель не связала ответ с ключевой уликой", async () => {
+    const arkham = getWorld("arkham");
+    const seed = arkham.fallbackCase!;
+    const router = scriptedRouter([{ ...seed, questions: [{ text: "Кто?", answer: "Ответ" }] }, editedProof()]);
+    const g = await newGame({
+      router, tier: "free", rng: mulberry32(1), seed: "evidence",
+      draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: "Темнота", base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
+    });
+    expect(g.usedFallback).toBe(false);
+    expect(g.campaign.case!.questions[0]!.evidence).toEqual(["c1"]);
+    expect(g.usage.outputTokens).toBe(2);
+  });
+  it("редактор меняет текст улик без переноса между адресами", async () => {
+    const arkham = getWorld("arkham");
+    const seed = arkham.fallbackCase!;
+    const router = { ...scriptedRouter([seed, editedProof("Уточнённое показание.")]), isFake: false };
+    const g = await newGame({
+      router, tier: "free", rng: mulberry32(1), seed: "proof-edit",
+      draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: "Темнота", base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
+    });
+    expect(g.usedFallback).toBe(false);
+    expect(g.campaign.case!.clues[0]).toMatchObject({ id: "c1", at: "L1", text: "В документе записано (Уточнённое показание): «Кит Ларкин подал тёте чай с наперстянкой»." });
+    expect(g.campaign.case!.questions[2]!.evidence).toEqual(["c5", "c7"]);
+    expect(g.usage.outputTokens).toBe(2);
+  });
   it("герой и квест от фейковой модели", async () => {
     const g = await freshGame();
     expect(g.usedFallback).toBe(false);
@@ -203,7 +235,7 @@ describe("мир Аркхэма", () => {
     expect(g.character.world).toBe("arkham");
     expect(g.campaign.locations[0]!.type).toBe("office");
     const a = await playTurn(deps(), g, [], { kind: "start" });
-    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-9");
+    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-10");
     expect(g.campaign.npc?.name).toBe("Сержант Маллой");
     const b = await playTurn(deps(), g, a.records, { kind: "action", text: "Нападаю на громилу" });
     expect(g.campaign.combat).toBeNull();
@@ -266,7 +298,7 @@ describe("мир Аркхэма", () => {
     expect(t.records[0]!.applied!.effects[0]!.text).toBe("Осадок в чайной чашке");
     // Реконструкция: без нужных улик — понятная ошибка; с ними — вывод от служебной модели.
     await expect(playTurn(deps(), g, recs, { kind: "reconstruct", text: "Кит отравил тётю ради денег" })).rejects.toThrow(/мало/);
-    for (const id of ["c2", "c3"]) w.case!.clues.find((x) => x.id === id)!.found = true;
+    for (const id of ["c2", "c4"]) w.case!.clues.find((x) => x.id === id)!.found = true;
     const rc = await playTurn(deps(), g, recs, { kind: "reconstruct", text: "Кит подал отравленный чай, потому что ему нужны были деньги на долги" });
     expect(rc.records[0]!.kind).toBe("reconstruct");
     expect(w.case!.clues.find((x) => x.id === "c9")!.found).toBe(true);
@@ -284,6 +316,50 @@ describe("мир Аркхэма", () => {
     await expect(playTurn(deps(), g, recs, { kind: "close", answers: { a1: "x" } })).rejects.toThrow(/закрыто/);
     await expect(playTurn(deps(), g, recs, { kind: "action", text: "Продолжаю расследование" })).rejects.toThrow(/закрыто/);
   });
+  it("дополнительная сцена рассудка дописывает реплики после основного хода", async () => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "beat-order" });
+    g.character.sanity = 1;
+    const seen: string[][] = [];
+    const router = scriptedRouter([
+      { beats: [{ text: "Первый сегмент." }], changes: { sanity: -1 } },
+      { beats: [{ text: "Второй сегмент." }] },
+    ]);
+    await playTurn(deps({ router, emit: (event) => {
+      if (event.type === "beats") seen.push(event.beats.map((beat) => beat.text));
+    } }), g, [], { kind: "action", text: "Осматриваюсь" });
+    expect(seen).toEqual([["Первый сегмент."], ["Первый сегмент.", "Второй сегмент."]]);
+  });
+
+  it("конец разговора не возвращает варианты предыдущего хода", async () => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "conversation-end" });
+    const router = scriptedRouter([
+      { beats: [{ text: "Новая весть." }], suggestions: [{ text: "Расспрашиваю дальше" }] },
+      { beats: [{ text: "Мне больше нечего добавить." }], sceneExhausted: true, suggestions: [{ text: "Снова спрашиваю о том же" }] },
+    ]);
+    const first = await playTurn(deps({ router }), g, [], { kind: "start" });
+    const second = await playTurn(deps({ router }), g, first.records, { kind: "choice", index: 0 });
+    expect(second.records[0]?.response?.sceneExhausted).toBe(true);
+    expect(second.records[0]?.suggestions).toEqual([]);
+    await expect(playTurn(deps(), g, [...first.records, ...second.records], { kind: "choice", index: 0 })).rejects.toThrow(/неактуал/);
+  });
+
+  it("ответ мастера после зарезервированного броска восстанавливается при сбое провайдера", async () => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "roll-recovery" });
+    const entry = { kind: "start" as const, action: "", narration: "", speaker: null, line: "", rolls: [], suggestions: [{
+      text: "Ищу обход", check: { skill: "Скрытность", dc: 12, caseCheck: {
+        kind: "risk" as const, skill: "Скрытность", dc: 12, edge: "none" as const, obstacle: "дверь", approach: "stealth" as const,
+        stake: "Сторож услышит шаги.", failure: "Сторож закрывает проход.",
+      } },
+    }] };
+    const provider: LlmProvider = { name: "offline", async complete() { throw new Error("offline"); } };
+    const router = { isFake: false, route: () => ({ provider, model: "offline" }), direct: () => ({ provider, model: "offline" }) };
+    let rolls = 0;
+    const turn = await playTurn(deps({ router, rng: () => 0, emit: (event) => { if (event.type === "roll") rolls++; } }), g, [entry], { kind: "choice", index: 0 });
+    expect(rolls).toBe(1);
+    expect(turn.records[0]?.narration).toContain("Сторож закрывает проход.");
+    expect(turn.records[0]?.suggestions).toEqual([]);
+  });
+
   it("рассказ не переносит героя по делу и не выводит жителя другого адреса", async () => {
     const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "confine" });
     const w = g.campaign;
@@ -540,14 +616,17 @@ describe.skipIf(!url)("база", () => {
     const rolling = await loadCampaign(db, uid, id);
     const key = `confirm:${anotherId}`;
     const events: GameEvent[] = [];
+    const aborted = new AbortController();
     const interrupted = scriptedRouter([]);
     interrupted.route().provider.complete = async () => {
       expect(events[0]?.type).toBe("roll");
       expect((await loadCampaign(db, uid, id)).state.campaign.case!.rolledCheck?.key).toBe(key);
+      aborted.abort();
       throw new Error("Ответ мастера прервался");
     };
     await expect(playTurn(deps({
       router: interrupted,
+      signal: aborted.signal,
       emit: (event) => events.push(event),
       commitCaseRoll: async (roll) => {
         const saved = roll();
@@ -615,6 +694,30 @@ describe.skipIf(!url)("картинки", async () => {
     const r2 = await playTurn(dpsFake(), r.state, r.records, { kind: "action", text: "Спрашиваю ещё" });
     await v.prepareVisuals(db, id, r2.state, r2.records);
     expect(await drain(d)).toBe(0);
+  });
+
+  it("готовый фон того же типа заменяет ожидающий и неудачный фон при входе", async () => {
+    const v = await import("../src/visuals");
+    const arkham = getWorld("arkham");
+    const draftA: CharacterDraft = { world: "arkham", phobia: "Мертвецы", name: "Агнес", gender: "f", race: "human", cls: "journalist", base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] };
+    const { campaign } = await newGame({ router: fakeRouter(), tier: "free", draft: draftA, rng: mulberry32(1), seed: "reuse-background" });
+    const location = campaign.locations.find((place) => place.id === "L1")!;
+    campaign.current = location.id;
+    location.type = "playtest-background";
+    const common = { kind: "background", tags: [v.libraryTag(arkham, location.type)], model: "fixture", prompt: "" };
+    const [ready, working, failed] = await db.insert(images).values([
+      { ...common, status: "ready", url: "/api/images/bg/playtest-fixture.webp" },
+      { ...common, status: "working" },
+      { ...common, status: "failed" },
+    ]).returning();
+    for (const image of [working!, failed!]) {
+      location.imageId = image.id;
+      await v.ensureBackground(db, crypto.randomUUID(), arkham, campaign, { retryFailed: true });
+      expect(location.imageId).toBe(ready!.id);
+      expect((await v.arrivalView(db, campaign)).image).toMatchObject({ imageId: ready!.id, url: ready!.url, status: "ready" });
+    }
+    // Эти строки относятся только к тесту, другие сценарии проверяют собственную очередь.
+    for (const image of [ready!, working!, failed!]) await db.delete(images).where(eq(images.id, image.id));
   });
 
   it("про запас: при создании дела — фоны известных адресов и портреты жителей; срочное и узнанное — вперёд", async () => {

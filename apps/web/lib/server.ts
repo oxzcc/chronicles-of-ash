@@ -72,18 +72,23 @@ export function errorResponse(e: unknown): Response {
 /** Ответ в формате Server-Sent Events. */
 export function sseStream(run: (send: (event: string, data: unknown) => void) => Promise<void>): Response {
   const enc = new TextEncoder();
+  let closed = false;
   const stream = new ReadableStream({
     async start(ctrl) {
-      const send = (event: string, data: unknown) => ctrl.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      const send = (event: string, data: unknown) => {
+        if (!closed) ctrl.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      };
       try {
         await run(send);
       } catch (e) {
         if (!(e instanceof GameError)) console.error(e);
         send("error", { message: e instanceof GameError ? e.message : "Мастер сбился с мысли. Попробуй ещё раз." });
       } finally {
-        ctrl.close();
+        if (!closed) ctrl.close();
+        closed = true;
       }
     },
+    cancel() { closed = true; },
   });
   return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" } });
 }

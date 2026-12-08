@@ -4,7 +4,7 @@ import type { TurnRecord } from "./types";
 /** Сколько последних записей журнала идёт в промпт (как в плане: ~14 событий). */
 export const HISTORY_WINDOW = 14;
 
-export type Recordish = Pick<TurnRecord, "kind" | "action" | "narration" | "speaker" | "line" | "rolls"> & { suggestions?: TurnRecord["suggestions"] };
+export type Recordish = Pick<TurnRecord, "kind" | "action" | "narration" | "speaker" | "line" | "rolls"> & { suggestions?: TurnRecord["suggestions"]; beats?: TurnRecord["beats"] };
 
 /** Журнал ходов → события для промпта мастера. */
 export function toHistory(records: Recordish[]): HistoryEntry[] {
