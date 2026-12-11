@@ -533,13 +533,13 @@ export async function processOne(d: VisualDeps, signal?: AbortSignal): Promise<b
     let r;
     if (j.type === "npc") {
       const description = await describeNpc(d.router, world, j.card, signal);
-      r = await renderPortrait({ world, provider: d.provider, storage: d.storage, description, key: `npc/${row.id}${rev}`, signal, inspect });
+      r = await renderPortrait({ world, provider: d.provider, storage: d.storage, description, key: `npc/${row.id}${rev}`, signal, inspect, dialogue: true });
     } else if (j.type === "npc-guess") {
       const g = await guessNpc(d.router, world, j, signal);
       await d.db.update(npcs).set({ race: g.card.race, gender: g.card.gender, role: g.card.role }).where(eq(npcs.id, j.npcId));
-      r = await renderPortrait({ world, provider: d.provider, storage: d.storage, description: g.description, key: `npc/${row.id}${rev}`, signal, inspect });
+      r = await renderPortrait({ world, provider: d.provider, storage: d.storage, description: g.description, key: `npc/${row.id}${rev}`, signal, inspect, dialogue: true });
     } else if (j.type === "portrait") {
-      r = await renderPortrait({ world, provider: d.provider, storage: d.storage, description: j.description, key: `npc/${row.id}${rev}`, seed: j.seed, signal, inspect });
+      r = await renderPortrait({ world, provider: d.provider, storage: d.storage, description: j.description, key: `npc/${row.id}${rev}`, seed: j.seed, signal, inspect, dialogue: true });
     } else if (j.type === "hero") {
       r = await renderPortrait({ world, provider: d.provider, storage: d.storage, description: j.description, key: `hero/${row.id}${rev}`, seed: j.seed, signal, inspect });
     } else if (j.type === "variant") {
@@ -552,7 +552,7 @@ export async function processOne(d: VisualDeps, signal?: AbortSignal): Promise<b
         return true;
       }
       r = await renderVariant({
-        world, provider: d.provider, storage: d.storage, baseUrl: base.url, look: lookFromPrompt(world, base.prompt), change: j.change,
+        world, provider: d.provider, storage: d.storage, baseUrl: base.url, basePrompt: base.prompt, look: lookFromPrompt(world, base.prompt), change: j.change,
         key: `emo/${row.id}${rev}`, seed: j.seed, signal,
       });
     } else {

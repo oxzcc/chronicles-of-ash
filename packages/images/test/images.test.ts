@@ -136,6 +136,43 @@ describe("LoRA стиля", () => {
     expect(new FalImageProvider(cfg).loraFor("fantasy")).toBeUndefined();
   });
 
+  it("отдельная LoRA Аркхэма применяется к новым портретам и их эмоциям", async () => {
+    const { falConfigFromEnv } = await import("../src/index");
+    const storage = new LocalStorage(await mkdtemp(join(tmpdir(), "ash-img-")));
+    const fake = new FakeImageProvider();
+    const raw = await fake.generate({ prompt: "test", shape: "portrait", quality: "portrait" });
+    const cut = await fake.removeBackground(raw.bytes);
+    const calls: { url: string; input: Record<string, unknown> }[] = [];
+    const cfg = falConfigFromEnv({ FAL_KEY: "test", FAL_LORA_ARKHAM_URL: "https://x/old.safetensors", FAL_LORA_ARKHAM_PORTRAIT_URL: "https://x/new.safetensors" })!;
+    const provider = new FalImageProvider({
+      ...cfg,
+      fetchImpl: async (url, init) => {
+        const input = JSON.parse(String(init?.body));
+        calls.push({ url: String(url), input });
+        const bytes = input.image_url ? cut.bytes : raw.bytes;
+        return Response.json({ images: [{ url: `data:image/png;base64,${bytes.toString("base64")}` }] });
+      },
+    });
+    const description = "a woman librarian";
+    const portrait = await renderPortrait({ world: arkham, provider, storage, description, key: "npc/new", dialogue: true });
+    const background = await renderBackground({ world: arkham, provider, storage, description: "an office", time: "night", key: "bg/office" });
+    const edit = { world: arkham, provider, storage, baseUrl: portrait.url, look: description, change: "suspicious", seed: 1 };
+    const newMood = await renderVariant({ ...edit, basePrompt: portrait.prompt, key: "emo/new" });
+    const oldMood = await renderVariant({ ...edit, basePrompt: portraitPrompt(arkham, description, true), key: "emo/old" });
+    expect(portrait.prompt).toMatch(/^arkhmink style, .*toward image right/);
+    expect(lookFromPrompt(arkham, portrait.prompt)).toBe(description);
+    expect(background.prompt).toMatch(/^mthnr style, /);
+    expect(newMood.prompt).toMatch(/^arkhmink style, /);
+    expect(oldMood.prompt).toMatch(/^mthnr style, /);
+    const weights = (name: string, scale: number) => [{ path: `https://x/${name}.safetensors`, scale }];
+    const imageCalls = calls.filter(({ input }) => !input.image_url);
+    expect(imageCalls.map(({ input }) => input.loras)).toEqual([
+      weights("new", 1.2), weights("old", 1), weights("new", 1.2), weights("old", 1),
+    ]);
+    expect(imageCalls[0]?.input.image_size).toEqual({ width: 1024, height: 1376 });
+    expect(portraitPrompt(arkham, description, true, { dedicated: true })).not.toContain("conversation partner");
+  });
+
   it("промпт с LoRA: портрет — строго в формате подписей датасета, фон — триггер, эпоха и запреты", async () => {
     const { backgroundPrompt, stylePart, baseHero } = await import("../src/index");
     const hero = baseHero(arkham, { race: "human", cls: "journalist", gender: "f" });

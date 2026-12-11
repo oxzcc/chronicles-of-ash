@@ -4,7 +4,7 @@ import type { PortraitInspector } from "./inspect";
 import type { ImageProvider } from "./provider";
 import type { ImageStorage } from "./storage";
 import type { World } from "@ash/worlds";
-import { backgroundPrompt, editPrompt, portraitPrompt, worldLora, type TimeOfDay } from "./style";
+import { backgroundPrompt, editPrompt, isDedicatedPortrait, portraitPrompt, worldLora, worldPortraitLora, type TimeOfDay } from "./style";
 
 export interface Rendered {
   url: string;
@@ -31,14 +31,17 @@ export async function renderPortrait(o: {
   seed?: number;
   signal?: AbortSignal;
   inspect?: PortraitInspector;
+  dialogue?: boolean;
 }): Promise<Rendered & { redrawn: boolean; issues: string[] }> {
-  const lora = worldLora(o.world, o.provider);
-  const prompt = portraitPrompt(o.world, o.description, !!lora);
+  const dedicated = worldPortraitLora(o.world, o.provider);
+  const lora = dedicated ?? worldLora(o.world, o.provider);
+  const prompt = portraitPrompt(o.world, o.description, !!lora, { dedicated: !!dedicated, dialogue: o.dialogue });
+  const size = dedicated ? { width: 1024, height: 1376 } : undefined;
   const seed = o.seed ?? Math.floor(Math.random() * 1e6);
   let cost = 0;
   let model = "";
   const attempt = async (s: number) => {
-    const raw = await o.provider.generate({ prompt, shape: "portrait", quality: "portrait", seed: s, lora, signal: o.signal });
+    const raw = await o.provider.generate({ prompt, shape: "portrait", quality: "portrait", size, seed: s, lora, signal: o.signal });
     const cut = await o.provider.removeBackground(raw.bytes, o.signal);
     cost += raw.costUsd + cut.costUsd;
     model = `${raw.model}+${cut.model}`;
@@ -87,6 +90,7 @@ export async function renderVariant(o: {
   storage: ImageStorage;
   /** Адрес готового портрета (images.url). */
   baseUrl: string;
+  basePrompt?: string;
   /** Облик человека — из промпта портрета (lookFromPrompt). */
   look: string;
   /** Новое выражение по-английски (art.emotions). */
@@ -105,8 +109,9 @@ export async function renderVariant(o: {
   const width = 1024;
   const height = Math.round((width * bh) / bw / 16) * 16;
   const src = await portraitOnGrey(base, width, height);
-  const prompt = editPrompt(o.world, o.look, o.change);
-  const lora = worldLora(o.world, o.provider);
+  const dedicated = isDedicatedPortrait(o.world, o.basePrompt ?? "");
+  const prompt = editPrompt(o.world, o.look, o.change, dedicated);
+  const lora = dedicated ? worldPortraitLora(o.world, o.provider) : worldLora(o.world, o.provider);
   let cost = 0;
   let model = "";
   let cut: Buffer | undefined;
