@@ -231,6 +231,7 @@ export const arkhamArt: ArtStyle = {
   // Датасет: data/lora/arkham_dataset (80 изображений владельца, подписи — data/lora/arkham_captions.json).
   lora: {
     trigger: "mthnr style",
+    portraitTrigger: "arkhmink style",
     // «painterly…» обязательно: без слов о технике 9B рисует фотографию, и слабая LoRA её не перебивает.
     stylePrefix:
       "painterly digital illustration, visible brushstrokes, New England in 1926, period-accurate clothing and objects, no fantasy elements, no modern objects, no text, no watermark, no signature",

@@ -11,6 +11,7 @@ export interface LoraRef {
 export interface GenerateRequest {
   prompt: string;
   shape: ImageShape;
+  size?: { width: number; height: number };
   /** Портреты — качественной моделью, фоны — дешёвой. */
   quality: "portrait" | "background";
   seed?: number;
@@ -47,6 +48,8 @@ export interface ImageProvider {
   removeBackground(image: Buffer, signal?: AbortSignal): Promise<ImageResult>;
   /** LoRA стиля для мира, если она настроена у этого провайдера. */
   loraFor?(worldId: string): LoraRef | undefined;
+  /** Отдельная LoRA для портретов. */
+  portraitLoraFor?(worldId: string): LoraRef | undefined;
 }
 
 export interface FalConfig {
@@ -79,7 +82,8 @@ export function lorasFromEnv(env: Record<string, string | undefined>): Record<st
     const m = /^FAL_LORA_([A-Z0-9_]+)_URL$/.exec(k);
     if (!m || !v?.trim()) continue;
     const raw = Number(env[`FAL_LORA_${m[1]}_SCALE`]);
-    const scale = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 2) : 1;
+    const defaultScale = m[1]!.endsWith("_PORTRAIT") ? 1.2 : 1;
+    const scale = Number.isFinite(raw) && raw > 0 ? Math.min(raw, 2) : defaultScale;
     out[m[1]!.toLowerCase()] = { url: v.trim(), scale };
   }
   return out;
@@ -153,11 +157,15 @@ export class FalImageProvider implements ImageProvider {
     return this.cfg.loras?.[worldId];
   }
 
+  portraitLoraFor(worldId: string): LoraRef | undefined {
+    return this.cfg.loras?.[`${worldId}_portrait`];
+  }
+
   generate(req: GenerateRequest): Promise<ImageResult> {
     const base = req.quality === "portrait" ? this.cfg.portraitModel : this.cfg.backgroundModel;
     const model = req.lora ? this.cfg.loraModel || DEFAULT_LORA_MODEL : base;
     const isKontext = model.includes("kontext");
-    const dims = req.shape === "portrait" ? (req.lora ? LORA_PORTRAIT_SIZE : PORTRAIT_SIZE) : BACKGROUND_SIZE;
+    const dims = req.size ?? (req.shape === "portrait" ? (req.lora ? LORA_PORTRAIT_SIZE : PORTRAIT_SIZE) : BACKGROUND_SIZE);
     const size = isKontext ? { aspect_ratio: req.shape === "portrait" ? "1:1" : "16:9" } : { image_size: { ...dims } };
     const loras = req.lora ? { loras: [{ path: req.lora.url, scale: req.lora.scale }] } : {};
     const mp = (dims.width * dims.height) / 1_000_000;

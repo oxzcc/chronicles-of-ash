@@ -352,7 +352,7 @@ describe("мир Аркхэма", () => {
       } },
     }] };
     const provider: LlmProvider = { name: "offline", async complete() { throw new Error("offline"); } };
-    const router = { isFake: false, route: () => ({ provider, model: "offline" }), direct: () => ({ provider, model: "offline" }) };
+    const router = { isFake: false, route: () => ({ provider, model: "offline" }), vision: () => null, direct: () => ({ provider, model: "offline" }) };
     let rolls = 0;
     const turn = await playTurn(deps({ router, rng: () => 0, emit: (event) => { if (event.type === "roll") rolls++; } }), g, [entry], { kind: "choice", index: 0 });
     expect(rolls).toBe(1);
