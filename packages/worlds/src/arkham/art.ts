@@ -213,11 +213,11 @@ export const arkhamArt: ArtStyle = {
   // Без шрамов и «dark circles» — LoRA рисует их ранами и потёками; «на грани» без «pale drawn face» — старило лицо.
   emotions: {
     npc: {
-      fear: { ru: "страх", en: "frightened: eyes wide open, eyebrows raised and drawn together, lips parted in alarm" },
-      anger: { ru: "гнев", en: "furious: brows sharply lowered and knitted, glaring eyes, nostrils flared, teeth bared, jaw clenched" },
+      fear: { ru: "страх", en: "visible restrained fear: lift the inner ends of both eyebrows and draw them slightly together; hold the lips closed with visible tension and draw the mouth corners slightly back; keep the gaze in its original direction" },
+      anger: { ru: "гнев", en: "clear controlled anger: lower and draw both eyebrows toward the bridge of the nose, and press the lips firmly together with the mouth closed and the jaw steady; keep the gaze in its original direction" },
       sorrow: { ru: "печаль", en: "grieving: inner eyebrows raised, eyes glistening and downcast, corners of the mouth turned down" },
-      joy: { ru: "улыбка", en: "a warm genuine smile, eyes crinkled with amusement" },
-      shock: { ru: "потрясение", en: "stunned and caught out: eyes wide, eyebrows high, mouth slightly open, face frozen" },
+      joy: { ru: "улыбка", en: "Lift the corners of the mouth into a clearly visible, relaxed smile. Keep the eyelids relaxed and preserve the existing skin folds around the eyes and cheeks" },
+      shock: { ru: "потрясение", en: "a clearly readable moment of shock: raise both brows evenly and keep them apart, open the upper lids, and drop the relaxed jaw so the mouth forms a small, distinct O; keep the gaze in its original direction" },
     },
     hero: {
       wounded: "in pain: wincing, teeth gritted, a thin trickle of blood from the temple, a few strands of hair loose and messy",

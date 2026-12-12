@@ -71,10 +71,17 @@ export const raceEn = (world: World, race: string, gender: "m" | "f") => world.a
 export const isInterior = (world: World, type: string) => world.art.interiorTypes.includes(type);
 
 /**
- * Промпт правки портрета (эмоция): тот же человек, меняется только выражение. Описание облика — обязательно:
- * без него правка теряла очки героини во всех состояниях (проверка 19 ноября).
+ * Промпт правки портрета. В Аркхэме внешность берётся из изображения, а текст задаёт мимику.
  */
 export const editPrompt = (world: World, look: string, change: string, dedicated = false) => {
+  if (world.id === "arkham") {
+    return [
+      (dedicated ? world.art.lora?.portraitTrigger : undefined) ?? world.art.lora?.trigger,
+      `Edit the supplied reference portrait. Apply only this change: ${change.trim().replace(/[.!?]+$/, "")}.`,
+      "Use the supplied image as the visual source for the person's identity, age and facial proportions. Keep the original head angle, pose, crop and background.",
+      "Match the reference complexion, skin texture, colours, lighting and brushwork. Outside the requested edit, keep all visible details as shown, including their position, shape, colour and contrast. Leave areas with no detail as they appear in the reference.",
+    ].filter(Boolean).join("\n\n");
+  }
   const portraitTrigger = dedicated && world.art.lora?.portraitTrigger;
   if (portraitTrigger) {
     return `${portraitTrigger}, Edit the supplied portrait. Change only the expression to ${change}. Preserve the same identity${look ? ` (${look})` : ""}, hair, visible accessories, head angle, gaze, lighting and framing.`;

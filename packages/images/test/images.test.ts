@@ -136,7 +136,7 @@ describe("LoRA стиля", () => {
     expect(new FalImageProvider(cfg).loraFor("fantasy")).toBeUndefined();
   });
 
-  it("отдельная LoRA Аркхэма применяется к новым портретам и их эмоциям", async () => {
+  it("отдельная LoRA Аркхэма применяется к портретам и эмоциям, включая старые исходники", async () => {
     const { falConfigFromEnv } = await import("../src/index");
     const storage = new LocalStorage(await mkdtemp(join(tmpdir(), "ash-img-")));
     const fake = new FakeImageProvider();
@@ -162,15 +162,22 @@ describe("LoRA стиля", () => {
     expect(portrait.prompt).toMatch(/^arkhmink style, .*toward image right/);
     expect(lookFromPrompt(arkham, portrait.prompt)).toBe(description);
     expect(background.prompt).toMatch(/^mthnr style, /);
-    expect(newMood.prompt).toMatch(/^arkhmink style, /);
-    expect(oldMood.prompt).toMatch(/^mthnr style, /);
+    expect(newMood.prompt).toMatch(/^arkhmink style\n\n/);
+    expect(oldMood.prompt).toBe(newMood.prompt);
     const weights = (name: string, scale: number) => [{ path: `https://x/${name}.safetensors`, scale }];
     const imageCalls = calls.filter(({ input }) => !input.image_url);
     expect(imageCalls.map(({ input }) => input.loras)).toEqual([
-      weights("new", 1.2), weights("old", 1), weights("new", 1.2), weights("old", 1),
+      weights("new", 1.2), weights("old", 1), weights("new", 1.2), weights("new", 1.2),
     ]);
     expect(imageCalls[0]?.input.image_size).toEqual({ width: 1024, height: 1376 });
     expect(portraitPrompt(arkham, description, true, { dedicated: true })).not.toContain("conversation partner");
+    const withoutPortraitLora = new FalImageProvider(falConfigFromEnv({
+      FAL_KEY: "test", FAL_LORA_ARKHAM_URL: "https://x/old.safetensors",
+    })!);
+    await expect(renderVariant({ ...edit, provider: withoutPortraitLora, key: "emo/missing" }))
+      .rejects.toThrow("FAL_LORA_ARKHAM_PORTRAIT_URL");
+    await expect(renderPortrait({ world: arkham, provider: withoutPortraitLora, storage, description, key: "npc/missing" }))
+      .rejects.toThrow("FAL_LORA_ARKHAM_PORTRAIT_URL");
   });
 
   it("промпт с LoRA: портрет — строго в формате подписей датасета, фон — триггер, эпоха и запреты", async () => {
@@ -411,12 +418,7 @@ describe("LoRA стиля", () => {
     expect(calls[0]!.body.loras).toBeUndefined();
     expect(f.prompt.startsWith(world.art.stylePrefix)).toBe(true);
 
-    // Портрет с LoRA — 2:3, как датасет; без LoRA — прежний квадрат.
-    calls.length = 0;
-    const { renderPortrait } = await import("../src/index");
-    const pa = await renderPortrait({ world: arkham, provider, storage, description: "a woman librarian", key: "npc/a", seed: 1 });
-    expect(calls[0]!.body.image_size).toEqual({ width: 1024, height: 1536 });
-    expect(pa.prompt).toBe("mthnr style, waist-up portrait of a woman librarian, plain light grey background");
+    // Мир без LoRA сохраняет квадратный формат портрета.
     calls.length = 0;
     await renderPortrait({ world, provider, storage, description: "a woman, female character, elf", key: "npc/f", seed: 1 });
     expect(calls[0]!.body.image_size).toEqual({ width: 1024, height: 1024 });
@@ -536,8 +538,9 @@ describe("варианты лица (эмоции)", () => {
     const b = await sharp((await storage.get(v.url))!).metadata();
     expect([b.width, b.height]).toEqual([a.width, a.height]);
     expect(b.hasAlpha).toBe(true);
-    expect(v.prompt).toContain("round glasses");
-    expect(v.prompt).toContain("Change only the facial expression to frightened");
+    expect(v.prompt).not.toContain("round glasses");
+    expect(v.prompt).toContain("Use the supplied image as the visual source");
+    expect(v.prompt).toContain("Apply only this change: frightened");
     expect((await storage.get(v.url))!.equals((await storage.get(base.url))!)).toBe(false);
   });
   it("без правки у провайдера или без файла портрета — ошибка, а не пустая картинка", async () => {
@@ -550,8 +553,18 @@ describe("варианты лица (эмоции)", () => {
     const prompt = portraitPrompt(arkham, "a tall elderly man professor, pince-nez", true);
     expect(lookFromPrompt(arkham, prompt)).toBe("a tall elderly man professor, pince-nez");
     expect(lookFromPrompt(world, portraitPrompt(world, "dwarf smith, braided beard"))).toBe("dwarf smith, braided beard");
-    expect(editPrompt(arkham, "x", "y")).toMatch(/^mthnr style, the same person/);
-    expect(editPrompt(arkham, "x", "y")).toContain("glasses and every accessory");
+  });
+
+  it("промпт Аркхэма берёт внешность только из изображения", () => {
+    const change = "Raise the upper eyelids.";
+    const plain = editPrompt(arkham, "", change, true);
+    expect(plain).toMatch(/^arkhmink style\n\nEdit the supplied reference portrait/);
+    expect(plain).toContain(change);
+    expect(plain).toContain("Match the reference complexion, skin texture");
+    expect(editPrompt(arkham, "a reporter wearing round glasses with bright freckles", change, true)).toBe(plain);
+    expect(editPrompt(arkham, "a young woman with no freckles holding a turquoise object", change, true)).toBe(plain);
+    expect(plain).not.toMatch(/glasses|freckles|turquoise/i);
+    expect(editPrompt(world, "a dwarf smith with a braided beard", "in pain")).toContain("braided beard");
   });
   it("fal: правка с LoRA, картинка data URI, размер кадра, цена за вход и выход", async () => {
     const png = await sharp({ create: { width: 4, height: 4, channels: 3, background: "#888" } }).png().toBuffer();

@@ -15,6 +15,14 @@ export interface Rendered {
   height: number;
 }
 
+function configuredPortraitLora(world: World, provider: ImageProvider) {
+  const dedicated = worldPortraitLora(world, provider);
+  if (world.id === "arkham" && provider.name === "fal" && !dedicated) {
+    throw new Error("Для портретов Аркхэма требуется FAL_LORA_ARKHAM_PORTRAIT_URL");
+  }
+  return dedicated;
+}
+
 /**
  * Портрет: генерация → вырезание фона → проверка → свет → webp с прозрачностью → хранилище.
  * Проверка: фигуры нет (пустой кадр), силуэт упёрся в край (обрезана голова или плечи); если задан проверяющий (VISION_MODEL) —
@@ -33,7 +41,7 @@ export async function renderPortrait(o: {
   inspect?: PortraitInspector;
   dialogue?: boolean;
 }): Promise<Rendered & { redrawn: boolean; issues: string[] }> {
-  const dedicated = worldPortraitLora(o.world, o.provider);
+  const dedicated = configuredPortraitLora(o.world, o.provider);
   const lora = dedicated ?? worldLora(o.world, o.provider);
   const prompt = portraitPrompt(o.world, o.description, !!lora, { dedicated: !!dedicated, dialogue: o.dialogue });
   const size = dedicated ? { width: 1024, height: 1376 } : undefined;
@@ -109,9 +117,10 @@ export async function renderVariant(o: {
   const width = 1024;
   const height = Math.round((width * bh) / bw / 16) * 16;
   const src = await portraitOnGrey(base, width, height);
-  const dedicated = isDedicatedPortrait(o.world, o.basePrompt ?? "");
+  const portraitLora = configuredPortraitLora(o.world, o.provider);
+  const dedicated = o.world.id === "arkham" ? !!portraitLora : isDedicatedPortrait(o.world, o.basePrompt ?? "");
   const prompt = editPrompt(o.world, o.look, o.change, dedicated);
-  const lora = dedicated ? worldPortraitLora(o.world, o.provider) : worldLora(o.world, o.provider);
+  const lora = dedicated ? portraitLora : worldLora(o.world, o.provider);
   let cost = 0;
   let model = "";
   let cut: Buffer | undefined;
