@@ -37,6 +37,8 @@ const buildSpeakerSchema = (r: Ruleset) => {
       gender: z.enum(["m", "f"]).catch("m"),
       role: str(60),
       look: str(200).optional(),
+      portraitPreset: str(40).optional(),
+      appearanceIsClue: z.boolean().optional().catch(undefined),
     })
     .nullable()
     .catch(null)

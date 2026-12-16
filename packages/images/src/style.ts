@@ -86,8 +86,14 @@ export const editPrompt = (world: World, look: string, change: string, dedicated
   if (portraitTrigger) {
     return `${portraitTrigger}, Edit the supplied portrait. Change only the expression to ${change}. Preserve the same identity${look ? ` (${look})` : ""}, hair, visible accessories, head angle, gaze, lighting and framing.`;
   }
-  const trigger = world.art.lora?.trigger;
-  return `${trigger ? `${trigger}, ` : ""}the same person as in the reference image${look ? ` (${look})` : ""}: keep the exact same face, identity and age, hairstyle, glasses and every accessory, clothing, body, pose, framing and plain light grey background. Change only the facial expression to ${change}.`;
+  const referenceLook = look.trim();
+  return [
+    world.art.lora?.trigger,
+    `Edit the supplied reference portrait. Apply only this change: ${change.trim().replace(/[.!?]+$/, "")}.`,
+    `Preserve the person's identity, age and recognizable facial features.${referenceLook ? ` Reference appearance: ${referenceLook.replace(/[.!?]+$/, "")}.` : ""}`,
+    "Keep the original hairstyle, clothing, visible accessories and their placement, body pose, head angle, gaze, framing and background wherever the requested edit does not affect them.",
+    "Match the reference skin tone, hair and clothing colors, highlights, shadows, white balance and painted texture outside the requested change.",
+  ].filter(Boolean).join("\n\n");
 };
 
 /** Облик из промпта готового портрета: без триггера, кадра и фона — для промпта правки. */

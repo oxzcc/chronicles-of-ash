@@ -87,7 +87,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             return result;
           } : undefined,
           // Портрет нового NPC начинает рисоваться, пока мастер ещё дописывает ход.
-          onSpeaker: (s) => void ensureNpc(db, c.id, world, s).catch((e) => console.error("[images] early npc", e)),
+          onSpeaker: (s) => void ensureNpc(db, c.id, world, s, { people: c.state.campaign.case?.people }).catch((e) => console.error("[images] early npc", e)),
           // Лицо с эмоцией — тоже пока мастер пишет; для нового NPC (портрета ещё нет) — после хода.
           onEmotion: (name, emotion) => void ensureEmotion(db, c.id, world, name, emotion).catch((e) => console.error("[images] early emotion", e)),
           // Фон новой локации — в очередь до рассказа; клиент показывает его, как только он готов.

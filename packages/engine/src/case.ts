@@ -38,6 +38,8 @@ export interface CasePerson {
   /** Пол и внешность — чтобы нарисовать портрет заранее, ещё до встречи. */
   gender?: Gender;
   look?: string;
+  /** Запрос на готовый портрет для второстепенного персонажа. */
+  portraitPreset?: string;
   /** Дальше — тайное, видит только мастер (publicCampaign вырезает). Чего хочет или боится. */
   motive?: string;
   /** Где был в ту ночь — по его словам. */
@@ -196,6 +198,7 @@ export function layoutCase(r: Ruleset, seed: CaseSeed, layoutSeed: string): Camp
     const look = str(p?.look, 200);
     const gender = p?.gender === "f" || p?.gender === "m" ? (p.gender as Gender) : undefined;
     const person: CasePerson = { name, role: str(p?.role, 60), at: loc(at), ...(gender ? { gender } : {}), ...(look ? { look } : {}) };
+    if (p?.appearanceIsClue !== true && typeof p?.portraitPreset === "string") person.portraitPreset = str(p.portraitPreset, 40);
     for (const k of ["motive", "alibi", "secret"] as const) {
       const v = str(p?.[k], 300);
       if (v) person[k] = v;

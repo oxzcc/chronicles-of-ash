@@ -2,7 +2,7 @@ import {
   CASE_HUB_ID, findNpc, locationById, locationTypeKeys, locationTypeName, sameName, sheetText, startLocationTypes,
   type Campaign, type CaseClue, type CasePerson, type CaseQuestion, type CaseSeed, type Character, type Verdict,
 } from "@ash/engine";
-import type { World } from "@ash/worlds";
+import { ARKHAM_EPISODE_PORTRAITS, type World } from "@ash/worlds";
 import { extractJson } from "../schema";
 
 /**
@@ -10,6 +10,9 @@ import { extractJson } from "../schema";
  * мастер видит разгадку в каждом ходе; ответы и реконструкцию оценивает служебная модель,
  * а очки считает движок.
  */
+
+export const episodePortraitRoster = Object.entries(ARKHAM_EPISODE_PORTRAITS)
+  .map(([id, portrait]) => `${id} (${portrait.gender}): ${portrait.look}`).join("; ");
 
 const orList = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} или ${xs.at(-1)}` : (xs[0] ?? ""));
 
@@ -93,9 +96,11 @@ export function casePrompt(world: World, c: Character, locationCount = 8, inside
 ${castRule(world, insider)}
 - Ровно ${locationCount} мест. Нумерация с 0. Первое — стартовое (${starts}); завязку обычно даёт доктор Сайлас Уэйкфилд.
 - Дай 4–5 жителей с внешностью, мотивом, алиби и секретом. Двое, включая виновного, лгут о конкретном факте; lie.breaks — номер улики, которая опровергает ложь.
+- Для второстепенного жителя без значимых для дела примет можно выбрать portraitPreset по роли и полу из списка ниже. В look передай видимые особенности выбранного портрета. ID не повторяй в одном деле. Если лицо, одежда, аксессуар или другая видимая деталь служит уликой либо основанием для опознания, укажи appearanceIsClue: true и portraitPreset: null. Если подходящего кадра нет, укажи portraitPreset: null.
+Готовые портреты: ${episodePortraitRoster}.
 - Добавь один честный ложный след, 1–2 вывода из 2–3 улик и три короткие заметки газеты за 1926 год. В known перечисли адреса из завязки и газеты.
 Верни строго один JSON без пояснений:
-{"questTitle":"название дела","hook":"2–3 предложения: кто и с чем пришёл к герою","truth":"до 1000 знаков: подробности события из hook, цена знания и след после закрытия; сохраняй facts","facts":{"culprit":"имя","action":"сделал… (глагол прошедшего времени без имени, до 90 знаков)","motive":"предложение о мотиве, до 105 знаков","sign":"предложение о наблюдаемой аномалии, до 115 знаков"},"objectives":["что выяснить 1","что выяснить 2","что выяснить 3"],"locations":[{"name":"Название","type":"${locationTypeKeys(R).join("|")}","desc":"одно атмосферное предложение"}],"people":[{"name":"Имя Фамилия","role":"кто это, 2–4 слова","gender":"m|f","look":"внешность в 8–15 словах: возраст, сложение, лицо, одежда, примета","at":1,"motive":"одно предложение","alibi":"одно предложение","secret":"одно предложение","lie":{"text":"что он утверждает неправды","breaks":2} или null}],"clues":[{"title":"название улики, 2–5 слов","text":"что именно находит герой, 1–2 предложения","at":1,"key":true}],"deductions":[{"title":"название вывода, 2–5 слов","text":"вывод, одно предложение","requires":[1,2]}],"questions":[{"text":"вопрос","answer":"доказуемый ответ","evidence":[1,2]}],"newspaper":{"date":"число и месяц 1926 года","articles":[{"headline":"заголовок","text":"2–3 предложения"}]},"twist":"2–3 предложения","known":[1],"target":${locationCount - 1}}
+{"questTitle":"название дела","hook":"2–3 предложения: кто и с чем пришёл к герою","truth":"до 1000 знаков: подробности события из hook, цена знания и след после закрытия; сохраняй facts","facts":{"culprit":"имя","action":"сделал… (глагол прошедшего времени без имени, до 90 знаков)","motive":"предложение о мотиве, до 105 знаков","sign":"предложение о наблюдаемой аномалии, до 115 знаков"},"objectives":["что выяснить 1","что выяснить 2","что выяснить 3"],"locations":[{"name":"Название","type":"${locationTypeKeys(R).join("|")}","desc":"одно атмосферное предложение"}],"people":[{"name":"Имя Фамилия","role":"кто это, 2–4 слова","gender":"m|f","look":"внешность в 8–15 словах: возраст, сложение, лицо, одежда, примета","portraitPreset":null,"appearanceIsClue":false,"at":1,"motive":"одно предложение","alibi":"одно предложение","secret":"одно предложение","lie":{"text":"что он утверждает неправды","breaks":2} или null}],"clues":[{"title":"название улики, 2–5 слов","text":"что именно находит герой, 1–2 предложения","at":1,"key":true}],"deductions":[{"title":"название вывода, 2–5 слов","text":"вывод, одно предложение","requires":[1,2]}],"questions":[{"text":"вопрос","answer":"доказуемый ответ","evidence":[1,2]}],"newspaper":{"date":"число и месяц 1926 года","articles":[{"headline":"заголовок","text":"2–3 предложения"}]},"twist":"2–3 предложения","known":[1],"target":${locationCount - 1}}
 Названия мест звучные и разные, типы разнообразные. hook до 60 слов, desc до 15 слов.`;
 }
 
@@ -110,6 +115,7 @@ export function caseEvidencePrompt(draft: CaseSeed, slots: number[]): string {
 2. Письмо, признание или сделка, в которой буквально назван мотив (motive).
 3–4. Два независимых свидетельства из разных мест об одном наблюдаемом факте (sign).
 В sources дай четыре объекта kind и name. kind: document (письмо, журнал или протокол), witness (очевидец) или recording (звукозапись). name — краткое имя конкретного источника, например «письмо сиделки» или «дежурная медсестра». Каждый источник должен прямо сообщать заданный факт, а не намекать на него.
+Внешность персонажа с portraitPreset не используй как улику или способ опознания.
 В twist опиши новое проявление той же аномалии, возможное в любом месте, без раскрытия виновника.
 Верни JSON: {"sources":[{"kind":"document","name":"Название первого источника"}],"twist":"Событие"}
 Черновик: ${JSON.stringify({ questTitle, truth, facts, people, assigned })}`;

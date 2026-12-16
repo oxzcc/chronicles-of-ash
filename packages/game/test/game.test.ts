@@ -235,7 +235,7 @@ describe("мир Аркхэма", () => {
     expect(g.character.world).toBe("arkham");
     expect(g.campaign.locations[0]!.type).toBe("office");
     const a = await playTurn(deps(), g, [], { kind: "start" });
-    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-10");
+    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-11");
     expect(g.campaign.npc?.name).toBe("Сержант Маллой");
     const b = await playTurn(deps(), g, a.records, { kind: "action", text: "Нападаю на громилу" });
     expect(g.campaign.combat).toBeNull();
@@ -747,6 +747,7 @@ describe.skipIf(!url)("картинки", async () => {
     await v.prefetchVisuals(db, id2, arkham, structuredClone(w));
     const first = await castImages(id);
     expect(first.size).toBe(cast.length);
+    expect([...first.values()]).toEqual(cast.map(() => null));
     expect(await castImages(id2)).toEqual(first);
     // Новый собеседник — срочно: его берут сразу после фона, где стоит герой, раньше всех заготовок.
     await v.ensureNpc(db, id, arkham, { name: "Человек в кепке", race: "human", gender: "m", role: "громила", look: "кепка, нож" });
@@ -755,7 +756,7 @@ describe.skipIf(!url)("картинки", async () => {
     expect((await v.sceneView(db, id, c.characterId, w)).locations[w.current]!.status).toBe("ready");
     scene = await v.sceneView(db, id, c.characterId, w);
     expect(scene.npcs["человек в кепке"]!.status).toBe("ready");
-    // Готов только он (портреты своих могли нарисоваться в прошлых прогонах — библиотека общая).
+    // Из динамических портретов кампании готов только он.
     expect(Object.entries(scene.npcs).filter(([k, n]) => n.status === "ready" && !cast.some((m) => m.name.toLowerCase() === k))).toHaveLength(1);
     // Мастер называет жителя коротко — новый портрет не рисуется, заготовка поднимается в начало.
     const lorraine = w.case!.people.find((p) => p.name === "Лорейн Вейл")!;
@@ -767,6 +768,41 @@ describe.skipIf(!url)("картинки", async () => {
     expect(Object.keys(scene.npcs)).toHaveLength(before);
     expect(scene.npcs["лорейн вейл"]!.status).toBe("ready");
   });
+
+  it("закрепляет кадр из датасета за одним NPC, а примету-улику отдаёт генератору", async () => {
+    const uid = crypto.randomUUID();
+    await ensureUser(db, uid);
+    const arkham = getWorld("arkham");
+    const draft: CharacterDraft = { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: "Мертвецы",
+      base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] };
+    const game = await newGame({ router: fakeRouter(), tier: "free", draft, rng: mulberry32(3), seed: "dataset-npcs" });
+    const id = await createCampaign(db, uid, game);
+    const campaign = await loadCampaign(db, uid, id);
+    const nurse = { name: "Нора Белл", race: "human", gender: "f" as const, role: "медсестра", portraitPreset: "night-nurse" };
+    const rival = { ...nurse, name: "Элла Рид" };
+    await Promise.all([v.ensureNpc(db, id, arkham, nurse), v.ensureNpc(db, id, arkham, rival)]);
+    await v.ensureNpc(db, id, arkham, { ...nurse, name: "Нора", portraitPreset: "waitress" });
+    await v.ensureNpc(db, id, arkham, { ...nurse, name: "Эва Хилл", portraitPreset: "waitress", appearanceIsClue: true, look: "фартук с нашивкой из улики" });
+    await v.ensureNpc(db, id, arkham, { ...nurse, name: "Марта Кент", portraitPreset: "landlady" }, {
+      people: [{ name: "Марта Кент", role: "хозяйка пансиона", at: game.campaign.current, gender: "f", look: "особая примета из старого дела" }],
+    });
+    const scene = await v.sceneView(db, id, campaign.characterId, game.campaign);
+    const neutralUrl = "/assets/arkham-episodic/v1/night-nurse.webp";
+    const pair = [scene.npcs["нора белл"]!, scene.npcs["элла рид"]!];
+    expect(pair.filter((npc) => npc.url === neutralUrl)).toHaveLength(1);
+    expect(pair.filter((npc) => npc.status === "queued")).toHaveLength(1);
+    expect(scene.npcs["нора"]).toBeUndefined();
+    expect(scene.npcs["эва хилл"]?.status).toBe("queued");
+    expect(scene.npcs["марта кент"]?.status).toBe("queued");
+    const chosen = pair.find((npc) => npc.url === neutralUrl)!;
+    expect(await v.ensureEmotion(db, id, arkham, chosen.name, "fear")).toBeNull();
+    const nextId = await createCampaign(db, uid, game);
+    const nextCampaign = await loadCampaign(db, uid, nextId);
+    await v.ensureNpc(db, nextId, arkham, nurse);
+    expect((await v.sceneView(db, nextId, nextCampaign.characterId, game.campaign)).npcs["нора белл"]?.url).toBe(neutralUrl);
+    await v.restyleImages(db, "arkham");
+    expect((await v.sceneView(db, id, campaign.characterId, game.campaign)).npcs[v.npcKey(chosen.name)]?.status).toBe("ready");
+  }, 20_000);
 
   it("враг в бою получает портрет; знакомый NPC в роли врага — свой прежний", async () => {
     const d = await deps();
@@ -880,7 +916,7 @@ describe.skipIf(!url)("картинки", async () => {
     await drain(d);
     expect((await row(bgId)).url).toMatch(/-r2\.webp$/);
   }, 20_000); // дважды прогоняет всю очередь мира — дольше 5 с по умолчанию
-  it("эмоции: лицо рисуется правкой готового портрета; ждёт портрет; у жителей лимит, у своих — один раз на мир", async () => {
+  it("эмоции: лицо рисуется правкой готового портрета; ждёт портрет; у жителей лимит, у своих — готовые кадры", async () => {
     const d = await deps();
     await drain(d);
     const uid = crypto.randomUUID();
@@ -913,7 +949,7 @@ describe.skipIf(!url)("картинки", async () => {
     const { lookFromPrompt } = await import("@ash/images");
     const look = lookFromPrompt(arkham, (await row(npc!.portraitImageId!)).prompt);
     expect(look.length).toBeGreaterThan(5);
-    expect(fearRow.prompt).toContain(look); // облик — из промпта портрета
+    expect(fearRow.prompt).toContain("Use the supplied image as the visual source");
     // Лимит жителя — две разные эмоции; чужое слово — ничего.
     expect(await v.ensureEmotion(db, id, arkham, "Кит Ларкин", "anger")).toBeTruthy();
     expect(await v.ensureEmotion(db, id, arkham, "Кит Ларкин", "joy")).toBeNull();
@@ -922,15 +958,17 @@ describe.skipIf(!url)("картинки", async () => {
     await v.ensureNpc(db, id, arkham, { name: "Тварь из колодца", race: "human", gender: "m", role: "чудовище", look: "щупальца", creature: true });
     expect(await v.ensureEmotion(db, id, arkham, "Тварь из колодца", "anger")).toBeNull();
     expect(await v.ensureEmotion(db, id, arkham, "Никто", "fear")).toBeNull();
-    // Свои: портрет общий на мир — и эмоция тоже: во второй кампании та же картинка.
-    await v.prefetchVisuals(db, id, arkham, g.campaign);
+    // Постоянный состав использует готовые кадры в обеих кампаниях.
     const id2 = await createCampaign(db, uid, g);
-    await v.prefetchVisuals(db, id2, arkham, structuredClone(g.campaign));
-    const hattie = await v.ensureEmotion(db, id, arkham, "Хэтти", "sorrow");
-    expect(hattie).toBeTruthy();
-    expect(await v.ensureEmotion(db, id2, arkham, "Хэтти Колдуэлл", "sorrow")).toBe(hattie);
-    expect((await row(hattie!)).campaignId).toBeNull();
-    for (const e of ["fear", "anger", "joy"]) expect(await v.ensureEmotion(db, id, arkham, "Хэтти", e)).toBeTruthy(); // у своих лимита нет
+    const c2 = await loadCampaign(db, uid, id2);
+    for (const name of ["Хэтти", "Хэтти Колдуэлл"]) {
+      expect(await v.ensureEmotion(db, id, arkham, name, "sorrow")).toBeNull();
+    }
+    const firstCast = (await v.sceneView(db, id, c.characterId, g.campaign)).npcs["хэтти колдуэлл"];
+    const secondCast = (await v.sceneView(db, id2, c2.characterId, g.campaign)).npcs["хэтти колдуэлл"];
+    expect(firstCast).toEqual(secondCast);
+    expect(firstCast?.url).toBe("/assets/arkham-cast/v1/caldwell/neutral.png");
+    expect(firstCast?.emotions?.sorrow).toBe("/assets/arkham-cast/v1/caldwell/sorrow.webp");
     await drain(d);
     // В фэнтези эмоций нет.
     expect(await v.ensureEmotion(db, id, getWorld("fantasy"), "Кит", "fear")).toBeNull();

@@ -2,14 +2,14 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { campaigns, characters, images, npcs, type Db } from "@ash/db";
 import {
   hashStr, heroMood, heroMoodsAhead, locationById, matchName, neighbors, sameName,
-  type Campaign, type Character, type CharacterDraft, type HeroMood, type LocationType,
+  type Campaign, type CasePerson, type Character, type CharacterDraft, type HeroMood, type LocationType,
 } from "@ash/engine";
 import {
   baseHero, describeLocation, describeNpc, guessNpc, heroVariants, lookFromPrompt, portraitInspector, renderBackground, renderPortrait, renderVariant,
   type ImageProvider, type ImageStorage, type NpcCard, type TimeOfDay,
 } from "@ash/images";
 import type { ModelRouter, Speaker } from "@ash/llm";
-import { DEFAULT_WORLD, getWorld, isWorldId, worldOf, type CastMember, type World } from "@ash/worlds";
+import { ARKHAM_EPISODE_PORTRAITS, DEFAULT_WORLD, getWorld, isArkhamEpisodePortrait, isWorldId, worldOf, type CastMember, type World } from "@ash/worlds";
 import { GameError, type GameState, type TurnRecord } from "./types";
 
 /**
@@ -62,7 +62,7 @@ const wakeWorker = () => {
  */
 export const PREFETCH_TAG = "prefetch";
 
-async function enqueue(db: Db, v: { kind: string; job: Job; tags?: string[]; userId?: string; campaignId?: string; prefetch?: boolean }): Promise<string> {
+async function enqueue(db: Pick<Db, "insert">, v: { kind: string; job: Job; tags?: string[]; userId?: string; campaignId?: string; prefetch?: boolean }): Promise<string> {
   const tags = [...(v.tags ?? []), ...(v.prefetch ? [PREFETCH_TAG] : [])];
   const [row] = await db
     .insert(images)
@@ -73,7 +73,7 @@ async function enqueue(db: Db, v: { kind: string; job: Job; tags?: string[]; use
 }
 
 /** Картинка про запас понадобилась прямо сейчас — в начало очереди. */
-async function promote(db: Db, imageId: string) {
+async function promote(db: Pick<Db, "update">, imageId: string) {
   await db
     .update(images)
     .set({ tags: sql`array_remove(${images.tags}, ${PREFETCH_TAG})` })
@@ -149,9 +149,21 @@ export async function ensureBackground(db: Db, campaignId: string, world: World,
   });
 }
 
+const bundledCastIds = new Set(["wakefield", "caldwell", "malloy", "pike", "ashworth", "finnegan", "reznik"]);
+
+function bundledCast(world: World): CastMember[] {
+  if (world.id !== "arkham" || !world.cast) return [];
+  return [world.cast.mentor, ...world.cast.allies].filter((member) => bundledCastIds.has(member.id));
+}
+
+function bundledCastMember(world: World, name: string): CastMember | undefined {
+  const members = bundledCast(world);
+  return members[matchName(name, members.map((member) => member.name))];
+}
+
 type NpcRow = { id: string; name: string; img: string | null };
 
-async function npcRows(db: Db, campaignId: string): Promise<NpcRow[]> {
+async function npcRows(db: Pick<Db, "select">, campaignId: string): Promise<NpcRow[]> {
   return db.select({ id: npcs.id, name: npcs.name, img: npcs.portraitImageId }).from(npcs).where(eq(npcs.campaignId, campaignId));
 }
 
@@ -170,26 +182,57 @@ export type NpcSpec = Speaker & { creature?: boolean };
  * Зовётся дважды: из потока хода, как только карточка дописана, и после хода (на случай,
  * если ранний вызов не случился); уникальный индекс не даёт задвоить.
  */
-export async function ensureNpc(db: Db, campaignId: string, world: World, s: NpcSpec, o: { prefetch?: boolean; rows?: NpcRow[] } = {}) {
-  const known = knownNpc(o.rows ?? (await npcRows(db, campaignId)), s.name);
-  if (known) {
-    if (!o.prefetch && known.img) await promote(db, known.img);
-    return;
-  }
-  const [row] = await db
-    .insert(npcs)
-    .values({ campaignId, name: s.name, nameKey: npcKey(s.name), race: s.race, gender: s.gender, role: s.role, appearance: s.look ?? "" })
-    .onConflictDoNothing()
-    .returning({ id: npcs.id });
-  if (!row) return;
-  const imageId = await enqueue(db, {
-    kind: "npc",
-    campaignId,
-    prefetch: o.prefetch,
-    job: { world: world.id, type: "npc", npcId: row.id, card: { name: s.name, race: s.race, gender: s.gender, role: s.role, look: s.look, ...(s.creature ? { creature: true } : {}) } },
+export async function ensureNpc(db: Db, campaignId: string, world: World, s: NpcSpec, o: { prefetch?: boolean; rows?: NpcRow[]; people?: CasePerson[] } = {}) {
+  if (bundledCastMember(world, s.name)) return;
+  const person = o.people?.[matchName(s.name, o.people.map((p) => p.name))];
+  const card = person ? {
+    name: person.name, race: s.race, gender: person.gender ?? s.gender, role: person.role, look: person.look ?? s.look,
+    creature: s.creature, appearanceIsClue: s.appearanceIsClue, portraitPreset: person.portraitPreset,
+  } : s;
+  const preset = card.portraitPreset;
+  const canUsePreset = world.id === "arkham" && !card.creature && !card.appearanceIsClue &&
+    !!preset && isArkhamEpisodePortrait(preset) && ARKHAM_EPISODE_PORTRAITS[preset].gender === card.gender;
+
+  const inserted = await db.transaction(async (tx) => {
+    // И ранний ответ мастера, и предзагрузка могут назначать портрет одному делу.
+    // Блокировка действует до записи NPC и его кадра, в том числе между процессами.
+    if (world.id === "arkham") {
+      await tx.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.id, campaignId)).for("update");
+    }
+    const rows = world.id === "arkham" ? await npcRows(tx, campaignId) : o.rows ?? await npcRows(tx, campaignId);
+    const known = knownNpc(rows, card.name);
+    if (known) {
+      if (!o.prefetch && known.img) await promote(tx, known.img);
+      return;
+    }
+    const [row] = await tx.insert(npcs)
+      .values({ campaignId, name: card.name, nameKey: npcKey(card.name), race: card.race, gender: card.gender, role: card.role, appearance: card.look ?? "" })
+      .onConflictDoNothing()
+      .returning({ id: npcs.id });
+    if (!row) return;
+
+    let imageId: string | undefined;
+    if (canUsePreset) {
+      const url = `/assets/arkham-episodic/v1/${preset}.webp`;
+      const [used] = await tx.select({ id: images.id }).from(images)
+        .where(and(eq(images.campaignId, campaignId), eq(images.url, url))).limit(1);
+      if (!used) {
+        const [image] = await tx.insert(images).values({
+          campaignId, kind: "npc", status: "ready", url,
+          prompt: ARKHAM_EPISODE_PORTRAITS[preset].look, model: "dataset",
+          job: { world: world.id, portraitPreset: preset },
+        }).returning({ id: images.id });
+        imageId = image!.id;
+      }
+    }
+    imageId ??= await enqueue(tx, {
+      kind: "npc", campaignId, prefetch: o.prefetch,
+      job: { world: world.id, type: "npc", npcId: row.id, card: { name: card.name, race: card.race, gender: card.gender, role: card.role, look: card.look, ...(card.creature ? { creature: true } : {}) } },
+    });
+    await tx.update(npcs).set({ portraitImageId: imageId }).where(eq(npcs.id, row.id));
+    return { id: row.id, name: card.name, img: imageId };
   });
-  await db.update(npcs).set({ portraitImageId: imageId }).where(eq(npcs.id, row.id));
-  o.rows?.push({ id: row.id, name: s.name, img: imageId });
+  if (inserted) o.rows?.push(inserted);
 }
 
 /**
@@ -197,8 +240,8 @@ export async function ensureNpc(db: Db, campaignId: string, world: World, s: Npc
  * главному собеседнику; остальных говорящих раньше пропускали — и на экране висел силуэт.
  * Враги в бою — тоже: знакомый NPC остаётся со своим портретом, новому рисуется свой по look.
  */
-async function ensureNpcs(db: Db, campaignId: string, world: World, records: TurnRecord[], heroName: string) {
-  for (const r of records) if (r.response?.speaker) await ensureNpc(db, campaignId, world, r.response.speaker);
+async function ensureNpcs(db: Db, campaignId: string, world: World, records: TurnRecord[], heroName: string, people?: CasePerson[]) {
+  for (const r of records) if (r.response?.speaker) await ensureNpc(db, campaignId, world, r.response.speaker, { people });
   const rows = await npcRows(db, campaignId);
   const human = Object.keys(world.rules.races)[0]!;
   for (const r of records)
@@ -209,10 +252,15 @@ async function ensureNpcs(db: Db, campaignId: string, world: World, records: Tur
   for (const r of records) {
     const scene = r.beats.filter((b) => !b.speaker).map((b) => b.text).join(" ");
     for (const b of r.beats) {
-      if (!b.speaker || sameName(b.speaker, heroName)) continue;
+      if (!b.speaker || sameName(b.speaker, heroName) || bundledCastMember(world, b.speaker)) continue;
       const known = knownNpc(rows, b.speaker);
       if (known) {
         if (known.img) await promote(db, known.img);
+        continue;
+      }
+      const person = people?.[matchName(b.speaker, people.map((p) => p.name))];
+      if (person?.gender && person.look) {
+        await ensureNpc(db, campaignId, world, { ...person, gender: person.gender, race: human }, { rows, people });
         continue;
       }
       const k = npcKey(b.speaker);
@@ -241,7 +289,7 @@ export const castTag = (world: World, m: CastMember) => `cast:${world.id}:${m.id
 
 /**
  * Наставник и союзники — в каждой кампании мира, с одним общим портретом на мир (рисуется один раз).
- * Если в кампании уже есть свой NPC с таким именем (до постоянных портретов), его не трогаем.
+ * Для встроенного состава достаточно карточки: sceneView берёт готовые кадры из библиотеки.
  */
 async function ensureCast(db: Db, campaignId: string, world: World, rows: NpcRow[]) {
   if (!world.cast) return;
@@ -249,13 +297,14 @@ async function ensureCast(db: Db, campaignId: string, world: World, rows: NpcRow
   for (const m of [world.cast.mentor, ...world.cast.allies]) {
     if (knownNpc(rows, m.name)) continue;
     const tag = castTag(world, m);
-    const [lib] = await db
+    const bundled = world.id === "arkham" && bundledCastIds.has(m.id);
+    const [lib] = bundled ? [] : await db
       .select({ id: images.id })
       .from(images)
       .where(and(eq(images.kind, "npc"), sql`${images.tags} @> ARRAY[${tag}]::text[]`, inArray(images.status, ["queued", "working", "ready"])))
       .orderBy(images.createdAt)
       .limit(1);
-    const imageId = lib?.id ?? (await enqueue(db, { kind: "npc", tags: [tag], prefetch: true, job: { world: world.id, type: "portrait", description: m.portrait, seed: hashStr(m.id) % 1_000_000 } }));
+    const imageId = bundled ? null : lib?.id ?? (await enqueue(db, { kind: "npc", tags: [tag], prefetch: true, job: { world: world.id, type: "portrait", description: m.portrait, seed: hashStr(m.id) % 1_000_000 } }));
     const [row] = await db
       .insert(npcs)
       .values({ campaignId, name: m.name, nameKey: npcKey(m.name), race, gender: m.gender, role: m.role, appearance: m.look, portraitImageId: imageId })
@@ -326,11 +375,11 @@ async function enqueueVariant(
 export async function ensureEmotion(db: Db, campaignId: string, world: World, name: string, emotion: string, o: { rows?: NpcRow[] } = {}) {
   const e = world.art.emotions;
   const change = e?.npc[emotion]?.en;
-  if (!e || !change) return null;
+  if (!e || !change || bundledCastMember(world, name)) return null;
   const npc = knownNpc(o.rows ?? (await npcRows(db, campaignId)), name);
-  if (!npc?.img) return null;
+  if (!npc?.img || bundledCastMember(world, npc.name)) return null;
   const [base] = await db.select({ kind: images.kind, tags: images.tags, job: images.job }).from(images).where(eq(images.id, npc.img));
-  if (!base || base.kind !== "npc") return null;
+  if (!base || base.kind !== "npc" || base.job.portraitPreset) return null;
   if ((base.job as { card?: { creature?: boolean } }).card?.creature) return null;
   const cast = base.tags.some((t) => t.startsWith("cast:"));
   return enqueueVariant(db, cast ? { world, baseId: npc.img, mood: emotion, change } : { world, baseId: npc.img, mood: emotion, change, campaignId, limit: { perBase: e.perNpc, perCampaign: e.perCampaign } });
@@ -379,10 +428,11 @@ export async function prefetchVisuals(db: Db, campaignId: string, world: World, 
   // Свои — раньше жителей дела: житель с тем же именем («Деннис Маллой») получит их общий портрет.
   await ensureCast(db, campaignId, world, rows);
   if (w.case) {
+    const peopleInCase = w.case.people;
     // Сначала те, кто здесь, потом — по известным адресам; про неизвестные адреса рисовать рано.
     const people = w.case.people.filter((p) => p.gender && p.look && places.has(p.at)).sort((a, b) => Number(b.at === w.current) - Number(a.at === w.current));
     const race = Object.keys(world.rules.races)[0]!;
-    for (const p of people) await ensureNpc(db, campaignId, world, { name: p.name, race, gender: p.gender!, role: p.role, look: p.look }, { prefetch: true, rows });
+    for (const p of people) await ensureNpc(db, campaignId, world, { name: p.name, race, gender: p.gender!, role: p.role, look: p.look }, { prefetch: true, rows, people: peopleInCase });
   }
   return w.locations.filter((l) => l.imageId).length > before;
 }
@@ -390,7 +440,7 @@ export async function prefetchVisuals(db: Db, campaignId: string, world: World, 
 /** Вызывается после хода, до сохранения: может записать фон в состояние кампании. */
 export async function prepareVisuals(db: Db, campaignId: string, state: GameState, records: TurnRecord[]) {
   const world = worldOf(state.character);
-  await ensureNpcs(db, campaignId, world, records, state.character.name);
+  await ensureNpcs(db, campaignId, world, records, state.character.name, state.campaign.case?.people);
   await ensureBackground(db, campaignId, world, state.campaign);
   await prefetchVisuals(db, campaignId, world, state.campaign);
   if (world.art.emotions) {
@@ -451,14 +501,17 @@ export interface SceneView {
 }
 
 export async function sceneView(db: Db, campaignId: string, characterId: string, w: Campaign): Promise<SceneView> {
-  const [ch] = await db.select({ img: characters.portraitImageId }).from(characters).where(eq(characters.id, characterId));
+  const [ch] = await db.select({ img: characters.portraitImageId, sheet: characters.sheet }).from(characters).where(eq(characters.id, characterId));
+  const world = ch ? worldOf(ch.sheet) : getWorld(DEFAULT_WORLD);
+  const members = bundledCast(world);
   const npcRows = await db.select({ name: npcs.name, key: npcs.nameKey, img: npcs.portraitImageId }).from(npcs).where(eq(npcs.campaignId, campaignId));
-  const ids = [ch?.img, ...npcRows.map((n) => n.img), ...w.locations.map((l) => l.imageId)].filter((x): x is string => !!x);
+  const dynamicNpcs = npcRows.filter((n) => !bundledCastMember(world, n.name));
+  const ids = [ch?.img, ...dynamicNpcs.map((n) => n.img), ...w.locations.map((l) => l.imageId)].filter((x): x is string => !!x);
   const rows = ids.length ? await db.select({ id: images.id, status: images.status, url: images.url }).from(images).where(inArray(images.id, ids)) : [];
   const byId = new Map(rows.map((r) => [r.id, { imageId: r.id, status: r.status, url: r.url }]));
   const view = (id?: string | null): ImageView | null => (id ? (byId.get(id) ?? null) : null);
   // Варианты лица: только для портретов этой сцены (герой и NPC кампании, свои — общие на мир).
-  const bases = [ch?.img, ...npcRows.map((n) => n.img)].filter((x): x is string => !!x);
+  const bases = [ch?.img, ...dynamicNpcs.map((n) => n.img)].filter((x): x is string => !!x);
   const variants = bases.length
     ? await db
         .select({ base: sql<string>`${images.job}->>'base'`, mood: sql<string>`${images.job}->>'mood'`, status: images.status, url: images.url })
@@ -468,11 +521,21 @@ export async function sceneView(db: Db, campaignId: string, characterId: string,
   const ready = new Map<string, Record<string, string>>();
   for (const v of variants) if (v.status === "ready" && v.url) ready.set(v.base, { ...(ready.get(v.base) ?? {}), [v.mood]: v.url });
   const withEmotions = (img: string | null) => (img && ready.has(img) ? { emotions: ready.get(img)! } : {});
+  const castView = (member: CastMember) => {
+    const path = `/assets/arkham-cast/v1/${member.id}`;
+    return {
+      name: member.name,
+      status: "ready",
+      url: `${path}/neutral.png`,
+      emotions: Object.fromEntries(Object.keys(world.art.emotions?.npc ?? {}).map((mood) => [mood, `${path}/${mood}.webp`])),
+    };
+  };
+  const castViews = members.map((member) => [npcKey(member.name), castView(member)] as const);
   return {
     hero: view(ch?.img),
     ...(ch?.img && ready.has(ch.img) ? { heroMoods: ready.get(ch.img)! } : {}),
     locations: Object.fromEntries(w.locations.filter((l) => l.imageId).map((l) => [l.id, view(l.imageId)!]).filter(([, v]) => v)),
-    npcs: Object.fromEntries(npcRows.map((n) => [n.key, { name: n.name, ...(view(n.img) ?? { status: "none", url: null }), ...withEmotions(n.img) }])),
+    npcs: Object.fromEntries([...dynamicNpcs.map((n) => [n.key, { name: n.name, ...(view(n.img) ?? { status: "none", url: null }), ...withEmotions(n.img) }] as const), ...castViews]),
     ...(variants.some((v) => v.status !== "ready") ? { variantsPending: true } : {}),
   };
 }
@@ -582,7 +645,7 @@ export async function processOne(d: VisualDeps, signal?: AbortSignal): Promise<b
  */
 export async function restyleImages(db: Db, worldId: string, o: { heroes?: boolean; dryRun?: boolean } = {}) {
   const kinds = o.heroes ? ["npc", "background", "hero"] : ["npc", "background"];
-  const where = and(sql`${images.job}->>'world' = ${worldId}`, inArray(images.kind, kinds), inArray(images.status, ["ready", "failed"]));
+  const where = and(sql`${images.job}->>'world' = ${worldId} AND ${images.job}->>'portraitPreset' IS NULL`, inArray(images.kind, kinds), inArray(images.status, ["ready", "failed"]));
   // Варианты лица идут за своими портретами: портрет перерисован — эмоции рисуются заново с него.
   const baseIds = db.select({ id: sql<string>`${images.id}::text` }).from(images).where(where);
   const variantsWhere = and(eq(images.kind, "emotion"), inArray(images.status, ["ready", "failed"]), inArray(sql`${images.job}->>'base'`, baseIds));

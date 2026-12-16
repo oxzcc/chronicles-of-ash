@@ -3,6 +3,7 @@ import { fantasy } from "./fantasy";
 import type { World } from "./types";
 
 export * from "./types";
+export * from "./arkham/episode-portraits";
 
 /** Все миры игры. Порядок — порядок на экране выбора. */
 export const WORLDS: World[] = [fantasy, arkham];
