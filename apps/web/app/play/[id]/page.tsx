@@ -253,6 +253,15 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         pending.splice(0).forEach(apply);
       };
       const request = input.kind === "choice" ? { ...input, turnNo: view?.turnNo } : input;
+      if (input.kind === "travel") {
+        const url = view?.scene.illustrations?.[input.to];
+        if (url) {
+          const image = warmedImages.current.get(url) ?? new Image();
+          if (!image.src) image.src = url;
+          warmedImages.current.set(url, image);
+          await image.decode().catch(() => undefined);
+        }
+      }
       await streamTurn(`/api/campaigns/${id}/turn`, request, (e) => {
         if (holding) pending.push(e);
         else apply(e);
@@ -451,6 +460,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
     const urls = [
       ...Object.values(scene.locations).flatMap((image) => image.status === "ready" && image.url ? [image.url] : []),
       ...Object.values(scene.heroMoods ?? {}),
+      ...Object.values(scene.illustrations ?? {}),
       ...Object.values(scene.npcs).flatMap((n) => Object.values(n.emotions ?? {})),
     ];
     for (const url of urls) {
@@ -476,10 +486,13 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
     .filter((location) => location.id !== sceneLocation && location.type === place.type)
     .map((location) => scene?.locations[location.id])
     .find((image) => image?.status === "ready" && image.url && !failedBackgrounds.has(image.url));
-  const bgUrl = availableBackground && !failedBackgrounds.has(availableBackground) ? availableBackground
+  const locationBg = availableBackground && !failedBackgrounds.has(availableBackground) ? availableBackground
     : nearbyBackground ? nearbyBackground.url : closureActive || (w.case && place.type === "office") ? "/assets/novel/office.png" : undefined;
   const titleCard = !closureActive && enter?.phase === "title";
   const beat = beats[Math.min(cursor, beats.length - 1)];
+  const horrorActive = w.case?.horrorActive;
+  const illustration = !closureActive && !titleCard ? beat?.illustration : undefined;
+  const bgUrl = illustration && !failedBackgrounds.has(illustration) ? illustration : locationBg;
   // Кадр героя: говорит он сам, на сцене остаётся собеседник — приглушённо, как при голосе рассказчика.
   const heroLine = !!beat?.hero;
   const speakerName = heroLine ? null : (beat?.speaker ?? null);
@@ -672,13 +685,13 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
 
         {combat && atEnd && !streaming && !enter && <CombatPanel w={w} c={c} disabled={busy} onMove={(move, target) => send({ kind: "combat", move, target }, move)} />}
 
-        {showChoices && !w.case?.result && w.case && w.case.visits >= w.case.limit && (
+        {showChoices && !horrorActive && !w.case?.result && w.case && w.case.visits >= w.case.limit && (
           <button className="btn vn-case-done" onClick={() => setClosing("confirm")}>
             Время вышло — закрыть дело
           </button>
         )}
         {showHub && (
-          <StreetHub w={w} busy={busy} onTravel={(to) => send({ kind: "travel", to }, `Путь в «${locationById(w, to)?.name}»`)} />
+          <StreetHub w={w} busy={busy} onDirectory={w.case?.searchingAddress ? () => setPanel("directory") : undefined} onTravel={(to) => send({ kind: "travel", to }, `Путь в «${locationById(w, to)?.name}»`)} />
         )}
         {showChoices && !atHub && (
           <div className="vn-choices">
@@ -688,7 +701,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
                 c={c}
                 disabled={busy}
                 material={!!w.case}
-                onLeave={w.case && !w.case.result ? () => send({ kind: "leave" }, "Выхожу на улицу") : undefined}
+                onLeave={w.case && !w.case.result && !horrorActive ? () => send({ kind: "leave" }, "Выхожу на улицу") : undefined}
                 onPick={(index) => {
                   const s = suggestions[index]!;
                   // «Предъявить» — свой ход: уличит ли улика собеседника, решает игра.
@@ -698,7 +711,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
                 }}
               />
             )}
-            {!sceneExhausted && <form
+            {!sceneExhausted && !horrorActive && <form
               className={`vn-free ${w.case ? "action-form" : ""}`}
               onSubmit={(e) => {
                 e.preventDefault();
@@ -750,7 +763,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           open={panel === "quest"}
           onOpenChange={(open) => { if (!open) setPanel(null); }}
           w={w}
-          busy={busy || closing === "answers"}
+          busy={busy || horrorActive || closing === "answers"}
           checks={checks} onCheck={(key,done) => setChecks(prev => ({...prev,[key]:done}))}
           selectedClue={selectedClue}
           onSelectClue={setSelectedClue}

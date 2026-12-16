@@ -10,6 +10,7 @@ import {
 } from "@ash/images";
 import type { ModelRouter, Speaker } from "@ash/llm";
 import { ARKHAM_EPISODE_PORTRAITS, DEFAULT_WORLD, getWorld, isArkhamEpisodePortrait, isWorldId, worldOf, type CastMember, type World } from "@ash/worlds";
+import { arkhamControlCase } from "./arkham-control";
 import { GameError, type GameState, type TurnRecord } from "./types";
 
 /**
@@ -108,7 +109,7 @@ export const libraryTag = (world: World, type: LocationType) => {
  */
 export async function ensureBackground(db: Db, campaignId: string, world: World, w: Campaign, o: { locId?: string; prefetch?: boolean; retryFailed?: boolean } = {}) {
   const loc = locationById(w, o.locId ?? w.current);
-  if (!loc) return;
+  if (!loc || arkhamControlCase(w.case?.horror?.control)?.backgrounds[loc.id]) return;
   const seed = hashStr(campaignId + loc.id);
   const key = loc.id === w.target || loc.id === "L0";
   let queuedId: string | undefined;
@@ -464,6 +465,8 @@ export async function prepareVisuals(db: Db, campaignId: string, state: GameStat
 /** Фон текущей локации для клиента — сразу при входе, ещё до рассказа мастера. */
 export async function arrivalView(db: Db, w: Campaign): Promise<{ location: string; name: string; locType: LocationType; imageId: string | null; image: ImageView | null }> {
   const loc = locationById(w, w.current)!;
+  const background = arkhamControlCase(w.case?.horror?.control)?.backgrounds[loc.id];
+  if (background) return { location: loc.id, name: loc.name, locType: loc.type, imageId: null, image: { status: "ready", url: background } };
   if (!loc.imageId) return { location: loc.id, name: loc.name, locType: loc.type, imageId: null, image: null };
   const [row] = await db.select({ status: images.status, url: images.url }).from(images).where(eq(images.id, loc.imageId));
   return { location: loc.id, name: loc.name, locType: loc.type, imageId: loc.imageId, image: row ? { ...row, imageId: loc.imageId } : null };
@@ -490,6 +493,8 @@ export interface ImageView {
 
 export interface SceneView {
   hero: ImageView | null;
+  /** Иллюстрации, которые следует загрузить перед входом по адресу. */
+  illustrations?: Record<string, string>;
   /** Готовые лица героя: состояния wounded/edge/breakdown и thinking для закрытия дела. */
   heroMoods?: Record<string, string>;
   /** Фоны локаций по id локации. */
@@ -531,10 +536,16 @@ export async function sceneView(db: Db, campaignId: string, characterId: string,
     };
   };
   const castViews = members.map((member) => [npcKey(member.name), castView(member)] as const);
+  const control = arkhamControlCase(w.case?.horror?.control);
+  const artAvailable = control && w.case?.known.includes("L3");
   return {
     hero: view(ch?.img),
     ...(ch?.img && ready.has(ch.img) ? { heroMoods: ready.get(ch.img)! } : {}),
-    locations: Object.fromEntries(w.locations.filter((l) => l.imageId).map((l) => [l.id, view(l.imageId)!]).filter(([, v]) => v)),
+    locations: {
+      ...Object.fromEntries(w.locations.filter((l) => l.imageId).map((l) => [l.id, view(l.imageId)!]).filter(([, v]) => v)),
+      ...Object.fromEntries(Object.entries(control?.backgrounds ?? {}).filter(([id]) => w.case?.known.includes(id)).map(([id, url]) => [id, { status: "ready", url }])),
+    },
+    ...(artAvailable ? { illustrations: { L3: control.illustration } } : {}),
     npcs: Object.fromEntries([...dynamicNpcs.map((n) => [n.key, { name: n.name, ...(view(n.img) ?? { status: "none", url: null }), ...withEmotions(n.img) }] as const), ...castViews]),
     ...(variants.some((v) => v.status !== "ready") ? { variantsPending: true } : {}),
   };

@@ -53,6 +53,7 @@ export default function Home() {
       <section className="study" aria-label="Город Безумья">
         <nav aria-label="Главное меню">
           <Link href="/new?world=arkham">Новая игра</Link>
+          <Link href="/arkham-cases">Контрольные дела</Link>
           <button onClick={() => {
             archive.current?.showModal();
             records.current?.scrollTo(0, 0);

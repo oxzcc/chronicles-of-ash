@@ -3,6 +3,7 @@ import { campaigns, characters, turns, users, type Db } from "@ash/db";
 import type { Campaign, CaseState, Character, TurnEffect } from "@ash/engine";
 import { beatsText, isStructuredNarration, UNAVAILABLE_NARRATION, type Tier } from "@ash/llm";
 import { DEFAULT_WORLD } from "@ash/worlds";
+import { prepareControlAddress } from "./arkham-control";
 import { HISTORY_WINDOW } from "./history";
 import { GameError, type GameState, type TurnRecord } from "./types";
 
@@ -77,6 +78,7 @@ export async function loadCampaign(db: Db, userId: string, id: string, limit = H
   const recent = (await db.select().from(turns).where(eq(turns.campaignId, id)).orderBy(desc(turns.turnNo)).limit(limit)).reverse().map(toRow);
   // Листы до миров: поля world нет — это фэнтези.
   const character: Character = { ...row.sheet, world: row.sheet.world || DEFAULT_WORLD };
+  prepareControlAddress(row.state);
   return { id: row.id, characterId: row.characterId, turnNo: row.turnNo, state: { character, campaign: row.state }, recent };
 }
 

@@ -1,6 +1,6 @@
 import type { CharacterDraft } from "@ash/engine";
 import { secureRng } from "@ash/engine";
-import { attachHeroPortrait, createCampaign, listCampaigns, loadCampaign, newGame, prefetchVisuals, saveFreshState, type GenProgress } from "@ash/game";
+import { attachHeroPortrait, createCampaign, GameError, listCampaigns, loadCampaign, newGame, prefetchVisuals, saveFreshState, type GenProgress } from "@ash/game";
 import { worldOf } from "@ash/worlds";
 import { currentUser, errorResponse, getDb, getPregen, getRouter, sseStream } from "@/lib/server";
 
@@ -27,11 +27,12 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const user = await currentUser();
-    const { draft, portraitId } = (await req.json()) as { draft: CharacterDraft; portraitId?: string };
+    const { draft, portraitId, controlCase } = (await req.json()) as { draft: CharacterDraft; portraitId?: string; controlCase?: string };
+    if (controlCase !== undefined && typeof controlCase !== "string") throw new GameError("Неизвестное контрольное дело Аркхэма.");
     const fresh = (onProgress?: (p: GenProgress) => void) =>
-      newGame({ router: getRouter(), tier: user.tier, draft, rng: secureRng, seed: crypto.randomUUID(), signal: req.signal, onProgress });
+      newGame({ router: getRouter(), tier: user.tier, draft, rng: secureRng, seed: crypto.randomUUID(), signal: req.signal, onProgress, controlCase });
     const create = async (onProgress?: (p: GenProgress) => void) => {
-      const pending = getPregen().take(user.id, draft, user.tier);
+      const pending = controlCase === undefined ? getPregen().take(user.id, draft, user.tier) : null;
       let g: Awaited<ReturnType<typeof fresh>> | null = null;
       if (pending) {
         if (pending.progress && onProgress) onProgress(pending.progress);

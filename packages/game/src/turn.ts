@@ -9,6 +9,7 @@ import {
   type Beat, type GmResponse, type HistoryEntry, type Usage,
 } from "@ash/llm";
 import { worldOf } from "@ash/worlds";
+import { arkhamControlCase, controlAddressGuess, prepareControlAddress } from "./arkham-control";
 import { GameError, type GameState, type TurnDeps, type TurnInput, type TurnOutcome, type TurnRecord } from "./types";
 import { toHistory, type Recordish } from "./history";
 import { previewMarks, proposedFromFinds, resolveMarks, tagLast } from "./marks";
@@ -32,6 +33,12 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   const combatEnabled = world.features.combat !== false;
   const arkham = world.id === "arkham";
   const records: TurnRecord[] = [];
+  if (arkham) prepareControlAddress(w);
+  const horror = arkham ? w.case?.horror : undefined;
+  const control = arkhamControlCase(horror?.control);
+  if (control && horror?.stage === "contact" && input.kind !== "choice") {
+    throw new GameError("Сначала выбери, как выйти из контакта. Можно отступить.", 409);
+  }
   if (w.case?.result) throw new GameError("Дело уже закрыто. Вернись на главный экран.");
   // Старые сохранения мира без боя не должны остаться запертыми в удалённом режиме.
   if (!combatEnabled) w.combat = null;
@@ -236,6 +243,46 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     });
   };
 
+  /** Ходы контрольных сцен получают варианты и последствия из сценария, как и улики. */
+  const controlRecord = (kind: TurnRecord["kind"], label: string, text: string, options: TurnRecord["suggestions"] = [], applied = emptyApplied(), rolls: TurnRecord["rolls"] = [], illustration?: string) => {
+    engineRecord(kind, label, text);
+    const record = records.at(-1)!;
+    record.beats = resolveMarks([{ speaker: null, text, ...(illustration ? { illustration } : {}) }], applied.effects);
+    record.suggestions = options;
+    record.applied = applied;
+    record.rolls = rolls;
+    w.npc = null;
+    w.turn++;
+    deps.emit?.({ type: "beats", beats: record.beats });
+  };
+
+  const contactChoices = () => {
+    const ready = ["c1", "c2"].every((id) => w.case?.clues.some((clue) => clue.id === id && clue.found));
+    const frightened = c.phobia === control!.phobia;
+    return [
+      ...(ready ? [{ id: "prepared", text: control!.prepared.choice }] : []),
+      { id: "risk", text: control!.risky.choice, check: { skill: "Внимательность", dc: 12, caseCheck: {
+        kind: "sanity" as const, approach: "endure" as const, obstacle: "контакт с сущностью", skill: "Внимательность", dc: 12,
+        edge: frightened ? "disadvantage" as const : "none" as const,
+        stake: frightened ? "Фобия мешает сосредоточиться. Провал отнимет до 2 рассудка." : "При провале потеряешь 1 рассудок.",
+        failure: control!.risky.failure,
+      } } },
+      { id: "retreat", text: "Отступить на улицу" },
+    ];
+  };
+
+  const localClue = () => w.case?.clues.find((clue) => clue.at === w.current && !clue.found && !clue.requires);
+  const inspectChoice = "Осмотреть документы";
+  const collectControlClue = (id: string, sanity = 0) => {
+    const applied = applyChanges(R, c, w, { sanity });
+    const found = applyCaseChanges(w, { clues: [id] });
+    applied.effects.push(...found.effects);
+    applied.notes.push(...found.notes);
+    applied.rejected.push(...found.rejected);
+    if (applied.sanity < 0) w.case!.sanityLost += -applied.sanity;
+    return applied;
+  };
+
   /** Служебная модель для дела: оценка ответов, реконструкция. */
   const utility = async (prompt: string) => {
     const { provider, model } = deps.router.route("utility");
@@ -312,8 +359,15 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       lost = Math.min(CASE_LIMITS.breakdownVisits, Math.max(0, w.case.limit - w.case.visits));
       w.case.visits += lost;
     }
-    await narrate("breakdown", "Срыв", systemActions.breakdown(lost), { keepHp: true, keepSanity: true });
-    if (restored) addEffect(effect.sanity(restored));
+    if (control) {
+      const applied = emptyApplied();
+      if (restored) applied.effects.push(effect.sanity(restored));
+      controlRecord("breakdown", "Срыв", "Звуки на миг исчезают. Ты опираешься о стену и постепенно снова различаешь улицу. " +
+        (lost ? "Когда дыхание выравнивается, часть ночи уже потеряна." : "Приходится остановиться и отдышаться."), [], applied);
+    } else {
+      await narrate("breakdown", "Срыв", systemActions.breakdown(lost), { keepHp: true, keepSanity: true });
+      if (restored) addEffect(effect.sanity(restored));
+    }
   };
 
   switch (input.kind) {
@@ -321,6 +375,10 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       if (w.turn > 0) throw new GameError("Приключение уже началось.");
       const place = locationById(w, w.current)!;
       await deps.onArrive?.();
+      if (control) {
+        controlRecord("start", "Начало дела", w.hook);
+        break;
+      }
       const { resp } = await narrate("start", "Начало приключения", systemActions.start(place.name));
       await maybeStartCombat(resp);
       await checkBroken();
@@ -344,6 +402,39 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       const last = arkham ? recent.find((r) => r.kind !== "lookup" && r.kind !== "checkOffer") : recent.find((r) => r.suggestions?.length);
       const pick = last?.suggestions?.[input.index];
       if (!pick) throw new GameError(arkham ? "Эта попытка уже неактуальна." : "Этот вариант уже неактуален.", 409);
+      if (control && horror?.stage === "contact") {
+        const option = contactChoices()[input.index];
+        if (!option || option.text !== pick.text) throw new GameError("Этот вариант уже неактуален.", 409);
+        if (option.id === "retreat") {
+          horror.stage = "approach";
+          leaveCase(w);
+          await deps.onArrive?.();
+          controlRecord("leave", option.text, "Ты отступаешь к уличным фонарям. Теперь можно поискать подсказки или снова войти.");
+          break;
+        }
+        let outcome = control.prepared.outcome;
+        let sanity = 0;
+        const rolls: TurnRecord["rolls"] = [];
+        if (option.check) {
+          const result = await rollCheck(option.check.caseCheck);
+          rolls.push(result);
+          deps.emit?.({ type: "roll", roll: result });
+          outcome = result.success ? control.risky.success : control.risky.failure;
+          sanity = result.success ? 0 : c.phobia === control.phobia ? -2 : -1;
+        }
+        horror.stage = "resolved";
+        const clue = w.case!.clues.find((item) => item.id === "c3")!;
+        const applied = collectControlClue(clue.id, sanity);
+        controlRecord("choice", option.text, `${outcome} ${clue.text}`, [], applied, rolls, control.illustration);
+        await checkBroken();
+        break;
+      }
+      if (control && pick.text === inspectChoice) {
+        const clue = localClue();
+        if (!clue || w.current === "L3") throw new GameError("Эта находка уже неактуальна.", 409);
+        controlRecord("choice", pick.text, clue.text, [], collectControlClue(clue.id));
+        break;
+      }
       let action = pick.text;
       const preRolls: TurnRecord["rolls"] = [];
       const check = pick.check?.caseCheck;
@@ -387,6 +478,10 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       }
       // Состояние, фон и отсутствие собеседника меняются до первой реплики о выходе.
       await deps.onArrive?.();
+      if (control) {
+        controlRecord("leave", `Выход из «${t.from.name}»`, "На улице холодно. Можно выбрать следующий адрес.");
+        break;
+      }
       await narrate("leave", `Выход из «${t.from.name}»`, systemActions.leave(t.from.name, t.to.name));
       await checkBroken();
       break;
@@ -400,6 +495,18 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         throw new GameError((e as Error).message);
       }
       await deps.onArrive?.();
+      if (control && horror) {
+        const title = `Путь в «${t.to.name}»`;
+        if (w.current === "L3" && horror.stage !== "resolved") {
+          horror.stage = "contact";
+          const phobia = c.phobia === control.phobia ? ` Здесь тебя настигает твой страх: ${c.phobia.toLowerCase()}.` : "";
+          controlRecord("travel", title, control.encounter + phobia, contactChoices().map(({ id: _id, ...option }) => option), emptyApplied(), [], control.illustration);
+        } else {
+          const clue = localClue();
+          controlRecord("travel", title, t.to.desc || "Ты на месте.", clue ? [{ text: inspectChoice }] : []);
+        }
+        break;
+      }
       const late = "timeUp" in t && t.timeUp ? " Это последний визит: время вышло, после этой сцены герою придётся закрыть дело." : "";
       const { resp } = await narrate("travel", `Путь в «${t.to.name}»`, systemActions.travel(t.from.name, t.to.name, t.encounter, combatEnabled) + late);
       await maybeStartCombat(resp);
@@ -421,6 +528,17 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       needCase();
       const q = input.query.trim().slice(0, 60);
       if (q.length < 3) throw new GameError("Напиши имя или название — хотя бы три буквы.");
+      const hidden = horror?.access;
+      if (control && hidden && !hidden.found && controlAddressGuess(control, q)) {
+        const supported = ["c1", "c2"].every((id) => w.case!.clues.some((clue) => clue.id === id && clue.found));
+        if (supported) {
+          hidden.found = true;
+          const revealed = applyCaseChanges(w, { reveal: [hidden.location] });
+          const place = locationById(w, hidden.location)!;
+          engineRecord("lookup", `Справочник: «${q}»`, `Записи сходятся. На плане отмечен адрес «${place.name}».`, revealed.effects);
+          break;
+        }
+      }
       const hit = lookup(w, q);
       if (!hit) {
         engineRecord("lookup", `Справочник: «${q}»`, `В справочнике Аркхэма нет никого и ничего под именем «${q}».`);
@@ -474,6 +592,13 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       const answers = Object.fromEntries(cs.questions.map((q) => [q.id, String(input.answers?.[q.id] ?? "").trim().slice(0, MAX_ANSWER_LENGTH)]));
       if (!Object.values(answers).some(Boolean)) throw new GameError("Ответь хотя бы на один вопрос.");
       let verdicts: Record<string, Verdict> | null = null;
+      if (control) {
+        const result = closeCase(w, cs.questions.map((q) => ({
+          id: q.id, answer: answers[q.id] ?? "", verdict: roughVerdict(answers[q.id] ?? "", q.answer),
+        })));
+        controlRecord("close", "Дело закрыто", `${caseSolved(result) ? "Дело раскрыто." : "Дело не раскрыто."} ${cs.truth}`);
+        break;
+      }
       let extra: Usage | undefined;
       try {
         const r = await utility(gradePrompt(cs.truth, cs.questions, answers));

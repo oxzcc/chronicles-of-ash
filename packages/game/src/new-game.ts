@@ -1,6 +1,7 @@
 import { createCharacter, hashStr, layoutCampaign, layoutCase, validateDraft, type Campaign, type CaseSeed, type CharacterDraft, type QuestSeed, type Rng } from "@ash/engine";
 import { addUsage, backstoryPrompt, caseEvidencePrompt, casePrompt, emptyUsage, extractJson, questPrompt, type ModelRouter, type Tier, type Usage } from "@ash/llm";
 import { isWorldId, worldOf, type World } from "@ash/worlds";
+import { arkhamControlCase, prepareControlAddress } from "./arkham-control";
 import { progressTracker, type GenProgress } from "./progress";
 import { GameError, type GameState } from "./types";
 
@@ -78,6 +79,7 @@ export async function newGame(o: {
   rng: Rng;
   seed: string;
   signal?: AbortSignal;
+  controlCase?: string;
   /** Полоса загрузки: прогресс рассказчика, пока он придумывает квест или дело. */
   onProgress?: (p: GenProgress) => void;
 }): Promise<NewGameResult> {
@@ -85,6 +87,14 @@ export async function newGame(o: {
   const errors = validateDraft(world.rules, o.draft);
   if (errors.length) throw new GameError(errors.join(" "));
   const character = createCharacter(world.rules, o.draft, o.rng);
+  if (o.controlCase !== undefined) {
+    const control = world.id === "arkham" ? arkhamControlCase(o.controlCase) : undefined;
+    if (!control) throw new GameError("Неизвестное контрольное дело Аркхэма.");
+    const campaign = layoutCase(world.rules, control.seed, o.seed);
+    campaign.case!.horror = { control: o.controlCase, stage: "approach" };
+    prepareControlAddress(campaign);
+    return { character, campaign, insider: false, usage: emptyUsage(), model: "engine", usedFallback: false };
+  }
   const { provider, model } = o.router.route("narrator", o.tier);
   let usage = emptyUsage();
   let campaign: Campaign | null = null;

@@ -49,7 +49,7 @@ export function caseScene(world: World, w: Campaign, questioned?: string): strin
     return l ? `${l.name} (${l.id})` : id;
   };
   const clue = (x: CaseClue) => `[${x.id}] ${place(x.at)} — ${x.found ? "найдена" : "не найдена"}${x.key ? ", ключевая" : ""} — ${x.text}`;
-  const addresses = w.locations.filter((l) => l.id !== CASE_HUB_ID);
+  const addresses = w.locations.filter((l) => l.id !== CASE_HUB_ID && (c.horror?.access?.location !== l.id || c.horror.access.found));
   const known = addresses.filter((l) => c.known.includes(l.id));
   const unknown = addresses.filter((l) => !c.known.includes(l.id));
   const left = c.limit - c.visits;

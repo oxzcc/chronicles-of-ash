@@ -104,6 +104,7 @@ export interface CaseState {
   limit: number;
   /** Сколько рассудка герой потерял в этом деле (срывы тоже на счету). */
   sanityLost: number;
+  horror?: { control: string; stage: "approach" | "contact" | "resolved"; access?: { location: string; found: boolean } };
   result: CaseResult | null;
   /** Поворот в середине дела: наступает, когда найдена половина ключевых улик (не меньше двух). */
   twist?: string;
@@ -378,6 +379,7 @@ export function applyCaseChanges(w: Campaign, p: CaseChanges): AppliedCaseChange
   for (const raw of p.reveal ?? []) {
     const l = findPlace(w, raw);
     if (!l) out.rejected.push(`reveal: нет места ${raw}`);
+    else if (c.horror?.access?.location === l.id && !c.horror.access.found) continue;
     else if (!c.known.includes(l.id)) {
       c.known.push(l.id);
       out.revealed.push(l.id);
@@ -409,7 +411,7 @@ export function lookup(w: Campaign, query: string): { person?: CasePerson; place
   const place = person
     ? locationById(w, person.at)
     : w.locations.find((l) => normName(l.name) === q || properWords(l.name).some((n) => qWords.some((x) => sameWord(n, x))));
-  if (!place) return null;
+  if (!place || (c.horror?.access?.location === place.id && !c.horror.access.found)) return null;
   const revealed = !c.known.includes(place.id);
   if (revealed) c.known.push(place.id);
   return { person, place: place.id, revealed };
@@ -462,6 +464,8 @@ export interface PublicCase {
   canDeduce: number;
   result: CaseResult | null;
   pendingCheck?: Omit<PendingCaseCheck, "check"> & { check: Pick<CaseCheck, "skill" | "dc" | "edge" | "stake"> };
+  horrorActive?: true;
+  searchingAddress?: true;
   /** Только после закрытия. */
   reveal?: { truth: string; answers: Record<string, string>; par: number };
 }
@@ -485,6 +489,8 @@ export function publicCampaign(w: Campaign): PublicCampaign {
       id: pending.id, text: pending.text,
       check: { skill: pending.check.skill, dc: pending.check.dc, edge: pending.check.edge, stake: pending.check.stake },
     } } : {}),
+    ...(c.horror?.stage === "contact" ? { horrorActive: true } : {}),
+    ...(c.horror?.access && !c.horror.access.found ? { searchingAddress: true } : {}),
     clues: c.clues.filter((x) => x.found).map(({ id, text, title, at, requires }) => ({ id, text, at, ...(title ? { title } : {}), ...(requires ? { requires } : {}) })),
     // Только то, что видно со стороны: мотивы, алиби, тайны и ложь — у мастера.
     people: c.people.filter((p) => known.has(p.at)).map(({ name, role, at, gender, look }) => ({ name, role, at, ...(gender ? { gender } : {}), ...(look ? { look } : {}) })),

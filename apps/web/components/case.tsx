@@ -276,7 +276,7 @@ export function Newspaper({ c }: { c: PublicCase }) {
 }
 
 /** Улица-хаб: следующий адрес выбирает игрок, а не рассказчик. */
-export function StreetHub({ w, busy, onTravel }: { w: PublicCampaign; busy: boolean; onTravel: (id: string) => void }) {
+export function StreetHub({ w, busy, onTravel, onDirectory }: { w: PublicCampaign; busy: boolean; onTravel: (id: string) => void; onDirectory?: () => void }) {
   const c = w.case!;
   const blocked = busy || !!c.result || c.visits >= c.limit;
   const places = w.locations.filter((l) => l.id !== CASE_HUB_ID);
@@ -292,6 +292,7 @@ export function StreetHub({ w, busy, onTravel }: { w: PublicCampaign; busy: bool
           </button>
         ))}
       </div>
+      {onDirectory && <button className="btn ghost" disabled={blocked} onClick={onDirectory}>Проверить адрес в справочнике</button>}
     </div>
   );
 }
@@ -311,12 +312,12 @@ export function Directory({ w, busy, focus, onLookup, onTravel }: { w: PublicCam
           if (q.trim().length >= 3) onLookup(q.trim());
         }}
       >
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Имя или название: Финнеган, Хоу…" maxLength={60} style={{ flex: 1 }} disabled={busy} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={c.searchingAddress ? "Предполагаемый адрес" : "Имя или название: Финнеган, Хоу…"} maxLength={60} style={{ flex: 1 }} disabled={busy} />
         <button className="btn ghost small" disabled={busy || q.trim().length < 3}>
           Найти
         </button>
       </form>
-      <p className="small muted">Услышал имя — найди его здесь: адрес появится на карте. Каждый визит по адресу стоит времени.{!atHub ? " Чтобы выбрать адрес, сначала выйди на улицу." : ""}</p>
+      <p className="small muted">{c.searchingAddress ? "Сопоставь записи из журнала и проверь предполагаемый адрес. Поиск в справочнике не тратит визит." : "Услышал имя — найди его здесь: адрес появится на карте. Каждый визит по адресу стоит времени."}{!atHub ? " Чтобы выбрать адрес, сначала выйди на улицу." : ""}</p>
       {w.locations.map((l) => {
         const here = l.id === w.current;
         const people = c.people.filter((p) => p.at === l.id);

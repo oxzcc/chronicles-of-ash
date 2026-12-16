@@ -9,6 +9,8 @@ import {
   type GameEvent, type TurnDeps,
 } from "../src/index";
 
+import { ARKHAM_CONTROL_CASES } from "../src/arkham-control";
+
 const draft: CharacterDraft = { name: "Альдрик", gender: "m", race: "human", cls: "fighter", base: { ...getWorld("fantasy").rules.recommended.fighter! }, skills: ["Внимательность", "Убеждение"] };
 const fakeRouter = () => createRouter({ fake: true, models: { narratorPaid: "p", narratorFree: "f", utility: "u" } });
 
@@ -558,6 +560,74 @@ describe("ход", () => {
     await playTurn(deps({ router: scriptedRouter([{ changes: { hp: 99 } }]) }), g, [], { kind: "rest" });
     expect(g.character.hp).toBe(g.character.hpMax);
     expect(g.character.abilityUses).toBe(1);
+  });
+});
+
+describe("контрольные сцены мистического ужаса", () => {
+  it.each(["last-lantern", "borrowed-reflection"] as const)("%s решается без боя и подтверждает разгадку", async (id) => {
+    const control = ARKHAM_CONTROL_CASES[id];
+    const world = getWorld("arkham");
+    const state = await newGame({
+      router: fakeRouter(), tier: "free", rng: mulberry32(1), seed: id, controlCase: id,
+      draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist",
+        phobia: control.phobia, base: { ...world.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
+    });
+    const prior: Awaited<ReturnType<typeof playTurn>>["records"] = [];
+    const events: GameEvent[] = [];
+    const turnDeps = deps({ rng: () => 0, emit: (event) => events.push(event) });
+    const step = async (input: Parameters<typeof playTurn>[3]) => {
+      const result = await playTurn(turnDeps, state, prior, input);
+      prior.push(...result.records);
+      return result.records.at(-1)!;
+    };
+
+    await step({ kind: "start" });
+    await step({ kind: "leave" });
+    const query = id === "last-lantern" ? "настил №7 в северном ряду" : "восточное крыло, читальный зал 4";
+    const partial = id === "last-lantern" ? "настил №7" : "читальный зал 4";
+    expect(publicCampaign(state.campaign).locations.some((loc) => loc.id === "L3")).toBe(false);
+    await expect(step({ kind: "travel", to: "L3" })).rejects.toThrow(/адреса/);
+    await step({ kind: "lookup", query });
+    expect(state.campaign.case!.known).not.toContain("L3");
+    for (const address of ["L1", "L2"]) {
+      await step({ kind: "travel", to: address });
+      await step({ kind: "choice", index: 0 });
+      await step({ kind: "leave" });
+      expect(state.campaign.case!.known).not.toContain("L3");
+      if (address === "L1") {
+        await step({ kind: "lookup", query });
+        expect(state.campaign.case!.known).not.toContain("L3");
+      }
+    }
+    await step({ kind: "lookup", query: partial });
+    expect(state.campaign.case!.known).not.toContain("L3");
+    const discovery = await step({ kind: "lookup", query });
+    expect(discovery.applied?.effects).toEqual([expect.objectContaining({ kind: "address", ref: "L3" })]);
+    expect(state.campaign.case!.known).toContain("L3");
+    expect(state.campaign.current).toBe(CASE_HUB_ID);
+    if (id === "borrowed-reflection") {
+      const first = await step({ kind: "travel", to: "L3" });
+      expect(first.suggestions.at(-1)?.text).toBe("Отступить на улицу");
+      await step({ kind: "choice", index: 2 });
+      expect(state.campaign.current).toBe(CASE_HUB_ID);
+      expect(publicCampaign(state.campaign).case!.clues).toHaveLength(2);
+    }
+    const encounter = await step({ kind: "travel", to: "L3" });
+    expect(encounter.beats[0]?.illustration).toBe(control.illustration);
+    expect(encounter.suggestions[0]?.text).toBe(control.prepared.choice);
+    expect(encounter.suggestions[1]?.check?.caseCheck?.edge).toBe("disadvantage");
+    expect(publicCampaign(state.campaign).case).toMatchObject({ horrorActive: true });
+    expect(publicCampaign(state.campaign).case!.clues).toHaveLength(2);
+    await expect(step({ kind: "action", text: "Атакую существо" })).rejects.toThrow(/выбери/);
+    await expect(step({ kind: "leave" })).rejects.toThrow(/выбери/);
+    const ending = await step({ kind: "choice", index: id === "last-lantern" ? 0 : 1 });
+    expect(state.campaign.combat).toBeNull();
+    expect(events.some((event) => event.type === "combat")).toBe(false);
+    expect(ending.applied?.sanity).toBe(id === "last-lantern" ? 0 : -2);
+    expect(publicCampaign(state.campaign).case?.horrorActive).toBeUndefined();
+    expect(publicCampaign(state.campaign).case!.clues.map((clue) => clue.id)).toEqual(["c1", "c2", "c3"]);
+    await step({ kind: "close", answers: Object.fromEntries(state.campaign.case!.questions.map((q) => [q.id, q.answer])) });
+    expect(state.campaign.case!.result).toMatchObject({ points: 40 });
   });
 });
 
