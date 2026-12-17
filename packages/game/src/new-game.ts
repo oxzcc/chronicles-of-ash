@@ -2,7 +2,7 @@ import { createCharacter, hashStr, layoutCampaign, layoutCase, validateDraft, ty
 import { addUsage, backstoryPrompt, caseEvidencePrompt, casePrompt, emptyUsage, extractJson, questPrompt, type ModelRouter, type Tier, type Usage } from "@ash/llm";
 import { isWorldId, worldOf, type World } from "@ash/worlds";
 import { arkhamControlCase, prepareControlAddress } from "./arkham-control";
-import { attachGeneratedHorror, entityPremise, generatedEntity, generatedHorrorSeed } from "./arkham-horror";
+import { attachGeneratedHorror, entityPremise, generatedEntity, generatedHorrorSeed, horrorAddressEvidence } from "./arkham-horror";
 import { progressTracker, type GenProgress } from "./progress";
 import { GameError, type GameState } from "./types";
 
@@ -106,6 +106,7 @@ export async function newGame(o: {
   const layout = (seed: object) => (isCase ? layoutCase(world.rules, seed as CaseSeed, o.seed) : layoutCampaign(world.rules, seed as QuestSeed, o.seed));
   const entity = world.id === "arkham" ? generatedEntity(o.seed) : undefined;
   const premise = entity ? entityPremise(entity) : undefined;
+  const addressEvidence = entity ? horrorAddressEvidence(entity, o.seed) : undefined;
   const anomaly = premise?.anomaly ?? caseAnomalies[hashStr(o.seed) % caseAnomalies.length];
   const prompt = isCase ? casePrompt(world, character, 8, insider, anomaly, premise?.constraint) : questPrompt(world, character);
   const progress = o.onProgress ? progressTracker({ kind: isCase ? "case" : "quest", thinkingLabel: world.ui.starting, onProgress: o.onProgress }) : null;
@@ -123,15 +124,16 @@ export async function newGame(o: {
         temperature: caseDraft ? 0.35 : isCase ? 0.7 : 1,
         onReasoning: progress ? (n) => progress.reasoning(n) : undefined,
         onText: progress ? (_d, full) => progress.text(full) : undefined,
-        messages: [{ role: "user", content: caseDraft ? caseEvidencePrompt(caseDraft.seed, caseDraft.slots, premise?.constraint) : prompt }],
+        messages: [{ role: "user", content: caseDraft ? caseEvidencePrompt(caseDraft.seed, caseDraft.slots, premise?.constraint, addressEvidence?.observations) : prompt }],
       });
       usage = addUsage(usage, r.usage);
       const raw = extractJson(r.text);
       try {
         if (raw && typeof raw === "object") {
-          const revision = raw as { sources?: unknown; twist?: unknown; verdict?: unknown };
+          const revision = raw as { sources?: unknown; twist?: unknown; verdict?: unknown; inferredNumber?: unknown; exclusion?: unknown };
           const seed = caseDraft
-            ? (!premise || revision.verdict === "accept") && reviseCaseEvidence(caseDraft.seed, caseDraft.slots, revision)
+            ? (!premise || (revision.verdict === "accept" && String(revision.inferredNumber) === addressEvidence?.number &&
+                typeof revision.exclusion === "string" && !!revision.exclusion.trim())) && reviseCaseEvidence(caseDraft.seed, caseDraft.slots, revision)
             : raw;
           if (!seed) throw new Error("Проверка черновика не пройдена");
           const site = editing && entity ? generatedHorrorSeed(seed as CaseSeed, entity, o.seed) : null;

@@ -108,7 +108,7 @@ export interface CaseState {
     control?: string;
     stage: "approach" | "contact" | "resolved";
     access?: { location: string; found: boolean };
-    generated?: { entity: string; number: string; leads: string[]; clue: string };
+    generated?: { entity: string; number: string; leads: string[]; clue: string; deduction?: true };
   };
   result: CaseResult | null;
   /** Поворот в середине дела: наступает, когда найдена половина ключевых улик (не меньше двух). */

@@ -121,5 +121,8 @@ export function prepareControlAddress(w: Campaign) {
 export function controlAddressGuess(address: HorrorControlCase["address"], query: string): boolean {
   const tokens: string[] = query.toLowerCase().match(/[а-яё]+|[0-9]+/gu) ?? [];
   const { number, words, area } = address;
-  return tokens.includes(number) && tokens.some((word) => words.test(word)) && tokens.some((word) => area.test(word));
+  const numbers = tokens.filter((word) => /^\d+$/.test(word));
+  const areas = tokens.filter((word) => /^(?:север|юж|юг|восточ|запад|централ)/u.test(word));
+  return numbers.length > 0 && numbers.every((word) => word === number) &&
+    areas.length > 0 && areas.every((word) => area.test(word)) && tokens.some((word) => words.test(word));
 }

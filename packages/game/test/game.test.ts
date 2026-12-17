@@ -9,7 +9,7 @@ import {
   type GameEvent, type TurnDeps,
 } from "../src/index";
 
-import { generatedEntity } from "../src/arkham-horror";
+import { generatedEntity, horrorAddressEvidence } from "../src/arkham-horror";
 import { ARKHAM_CONTROL_CASES } from "../src/arkham-control";
 
 const draft: CharacterDraft = { name: "Альдрик", gender: "m", race: "human", cls: "fighter", base: { ...getWorld("fantasy").rules.recommended.fighter! }, skills: ["Внимательность", "Убеждение"] };
@@ -572,6 +572,7 @@ describe("сущности в штатной генерации дел", () => {
     const router = { ...scriptedRouter([source, {
       sources: ["протокол", "письмо", "журнал дежурного", "пояснение очевидца"].map((name) => ({ kind: "document", name })),
       twist: "Появилось новое свидетельство.", verdict: "accept",
+      inferredNumber: horrorAddressEvidence(entity, seed).number, exclusion: "Наблюдение исключает второе место.",
     }]), isFake: false };
     let state = await newGame({
       router, tier: "free", seed, rng: mulberry32(1),
@@ -613,13 +614,19 @@ describe("сущности в штатной генерации дел", () => {
         expect(state.campaign.case!.known).not.toContain(site);
       }
     }
-    await step({ kind: "lookup", query: districtless });
+    const alternative = [...proofs[1]!.text.matchAll(/№ (\d+)/gu)].map((match) => match[1]).find((value) => value !== number)!;
+    const wrong = await step({ kind: "lookup", query: address.replace(number, alternative) });
+    expect(wrong.narration).not.toContain("Уточни");
+    expect(state.campaign.case!.known).not.toContain(site);
+    const hint = await step({ kind: "lookup", query: districtless });
+    expect(hint.narration).toContain("Уточни район");
     expect(state.campaign.case!.known).not.toContain(site);
     await step({ kind: "lookup", query: address });
     expect(state.campaign.case!.known).toContain(site);
     state = JSON.parse(JSON.stringify(state));
     const contact = await step({ kind: "travel", to: site });
-    expect(contact.beats[0]?.illustration).toBe(ARKHAM_CONTROL_CASES[entity].illustration);
+    expect(contact.beats[0]?.illustration).toBeUndefined();
+    expect(contact.beats[1]?.illustration).toBe(ARKHAM_CONTROL_CASES[entity].illustration);
     expect(contact.suggestions[0]?.text).toBe(ARKHAM_CONTROL_CASES[entity].prepared.choice);
     await expect(step({ kind: "action", text: "Нападаю" })).rejects.toThrow(/выбери/);
     const result = await step({ kind: "choice", index: entity === "last-lantern" ? 0 : 1 });

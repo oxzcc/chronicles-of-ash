@@ -10,7 +10,7 @@ import {
 } from "@ash/llm";
 import { worldOf } from "@ash/worlds";
 import { arkhamControlCase, controlAddressGuess, prepareControlAddress } from "./arkham-control";
-import { horrorScene } from "./arkham-horror";
+import { horrorScene, incompleteHorrorAddress } from "./arkham-horror";
 import { GameError, type GameState, type TurnDeps, type TurnInput, type TurnOutcome, type TurnRecord } from "./types";
 import { toHistory, type Recordish } from "./history";
 import { previewMarks, proposedFromFinds, resolveMarks, tagLast } from "./marks";
@@ -254,10 +254,10 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   };
 
   /** Сценарные ходы записываются в обычную историю кампании. */
-  const sceneRecord = (kind: TurnRecord["kind"], label: string, text: string, options: TurnRecord["suggestions"] = [], applied = emptyApplied(), rolls: TurnRecord["rolls"] = [], illustration?: string) => {
-    engineRecord(kind, label, text);
+  const sceneRecord = (kind: TurnRecord["kind"], label: string, text: string, options: TurnRecord["suggestions"] = [], applied = emptyApplied(), rolls: TurnRecord["rolls"] = [], illustration?: string, approach?: string) => {
+    engineRecord(kind, label, approach ? `${approach}\n\n${text}` : text);
     const record = records.at(-1)!;
-    record.beats = resolveMarks([{ speaker: null, text, ...(illustration ? { illustration } : {}) }], applied.effects);
+    record.beats = resolveMarks([...(approach ? [{ speaker: null, text: approach }] : []), { speaker: null, text, ...(illustration ? { illustration } : {}) }], applied.effects);
     record.suggestions = options;
     record.applied = applied;
     record.rolls = rolls;
@@ -516,7 +516,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         const template = contact.template;
         const phobia = c.phobia === template.phobia ? ` Здесь тебя настигает твой страх: ${c.phobia.toLowerCase()}.` : "";
         sceneRecord("travel", `Путь в «${t.to.name}»`, template.encounter + phobia,
-          contactChoices().map(({ id: _id, ...option }) => option), emptyApplied(), [], template.illustration);
+          contactChoices().map(({ id: _id, ...option }) => option), emptyApplied(), [], template.illustration, contact.approach);
         break;
       }
       if (control) {
@@ -546,12 +546,19 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       const q = input.query.trim().slice(0, 60);
       if (q.length < 3) throw new GameError("Напиши имя или название — хотя бы три буквы.");
       const hidden = horror?.access;
-      if (contact && hidden && !hidden.found && addressCluesFound() && controlAddressGuess(contact.address, q)) {
-        hidden.found = true;
-        const revealed = applyCaseChanges(w, { reveal: [hidden.location] });
-        const place = locationById(w, hidden.location)!;
-        engineRecord("lookup", `Справочник: «${q}»`, `Записи сходятся. На плане отмечен адрес «${place.name}».`, revealed.effects);
-        break;
+      if (contact && hidden && !hidden.found && addressCluesFound()) {
+        if (controlAddressGuess(contact.address, q)) {
+          hidden.found = true;
+          const revealed = applyCaseChanges(w, { reveal: [hidden.location] });
+          const place = locationById(w, hidden.location)!;
+          engineRecord("lookup", `Справочник: «${q}»`, `Записи сходятся. На плане отмечен адрес «${place.name}».`, revealed.effects);
+          break;
+        }
+        const hint = incompleteHorrorAddress(contact.address, q);
+        if (hint) {
+          engineRecord("lookup", `Справочник: «${q}»`, hint);
+          break;
+        }
       }
       const hit = lookup(w, q);
       if (!hit) {
