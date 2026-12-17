@@ -83,7 +83,7 @@ export function castRule(world: World, insider: boolean): string {
     : `- Свои вне подозрений: ${all} в этом деле не виновны и ни в чём не замешаны. Они могут быть свидетелями, помощниками или дать зацепку, но виновник и его сообщники — другие люди.`;
 }
 
-export function casePrompt(world: World, c: Character, locationCount = 8, insider = false, anomaly = "нарушение одного закона привычного мира"): string {
+export function casePrompt(world: World, c: Character, locationCount = 8, insider = false, anomaly = "нарушение одного закона привычного мира", contactHint?: string): string {
   const R = world.rules;
   const starts = orList(startLocationTypes(R).map((t) => R.locationTypes[t]!.name.toLowerCase()));
   return `Придумай одно детективное дело для одиночной игры в жанре ${world.genre}. Всё по-русски.
@@ -93,7 +93,9 @@ export function casePrompt(world: World, c: Character, locationCount = 8, inside
 - Сначала запиши 6–7 улик, из них 3–4 ключевые, по одной в разных местах вне старта. Покажи адреса ключевых мест в завязке, газете или доступных уликах.
 - Напиши ровно три вопроса: кто совершил поступок, зачем, какой проверяемый эффект аномалии изменил ход дела. В каждом ответе один факт и evidence с номерами 1–3 ключевых улик (с 1). Назови в уликах злодея и поступок через наблюдаемое действие или запись, а мотив — через письмо, показание или сделку. Совпавшая грязь или вещь подозреваемого сами по себе не доказывают его поступок. Сравни два конкретных наблюдения для вывода об аномалии.
 - В facts назови виновника, его поступок, мотив и одно повторяющееся наблюдение. Именно этот поступок приводит к событию из hook. Если завязка об исчезновении, action объясняет исчезновение указанного человека. sign описывает одну конкретную закономерность назначенной аномалии. Если дело об общем сне, sign описывает одинаковую деталь двух снов; если о геометрии — невозможное измерение или переход; если о времени — несовместимые отметки одного события. В truth добавь детали, цену знания и финальный отголосок; игра подставит четыре факта в объяснение. Используй оригинальных героев и события.
-${castRule(world, insider)}
+${contactHint ? `- ${contactHint}
+- Не называй саму сущность, полный скрытый адрес и способ встречи в открытых материалах. В locations перечисляй обычные адреса для расследования. Скрытое место добавит движок.
+` : ""}${castRule(world, insider)}
 - Ровно ${locationCount} мест. Нумерация с 0. Первое — стартовое (${starts}); завязку обычно даёт доктор Сайлас Уэйкфилд.
 - Дай 4–5 жителей с внешностью, мотивом, алиби и секретом. Двое, включая виновного, лгут о конкретном факте; lie.breaks — номер улики, которая опровергает ложь.
 - Для второстепенного жителя без значимых для дела примет можно выбрать portraitPreset по роли и полу из списка ниже. В look передай видимые особенности выбранного портрета. ID не повторяй в одном деле. Если лицо, одежда, аксессуар или другая видимая деталь служит уликой либо основанием для опознания, укажи appearanceIsClue: true и portraitPreset: null. Если подходящего кадра нет, укажи portraitPreset: null.
@@ -105,8 +107,8 @@ ${castRule(world, insider)}
 }
 
 /** Проверка черновика по прямым уликам перед созданием кампании. */
-export function caseEvidencePrompt(draft: CaseSeed, slots: number[]): string {
-  const { questTitle, truth, facts, locations, people, clues } = draft;
+export function caseEvidencePrompt(draft: CaseSeed, slots: number[], contactRule?: string): string {
+  const { questTitle, hook, truth, facts, locations, people, clues } = draft;
   const places = Array.isArray(locations) ? locations : [];
   const laidClues = Array.isArray(clues) ? clues : [];
   const assigned = slots.map((index) => ({ place: places[laidClues[index]?.at]?.name, priorClue: laidClues[index] }));
@@ -117,8 +119,10 @@ export function caseEvidencePrompt(draft: CaseSeed, slots: number[]): string {
 В sources дай четыре объекта kind и name. kind: document (письмо, журнал или протокол), witness (очевидец) или recording (звукозапись). name — краткое имя конкретного источника, например «письмо сиделки» или «дежурная медсестра». Каждый источник должен прямо сообщать заданный факт, а не намекать на него.
 Внешность персонажа с portraitPreset не используй как улику или способ опознания.
 В twist опиши новое проявление той же аномалии, возможное в любом месте, без раскрытия виновника.
-Верни JSON: {"sources":[{"kind":"document","name":"Название первого источника"}],"twist":"Событие"}
-Черновик: ${JSON.stringify({ questTitle, truth, facts, people, assigned })}`;
+${contactRule ? `Сверка встречи: ${contactRule}
+Сравни правило с hook, truth, facts.action, facts.motive и доступными зацепками. В verdict верни "accept", только если поступок человека эксплуатирует правило, твои источники могут это доказать, а тексты не дают противоположного объяснения. При противоречии верни "reject".` : ""}
+Верни JSON: {"sources":[{"kind":"document","name":"Название первого источника"}],"twist":"Событие"${contactRule ? ',"verdict":"accept|reject"' : ""}}
+Черновик: ${JSON.stringify({ questTitle, hook, truth, facts, people, assigned })}`;
 }
 
 /** Оценка ответов при закрытии дела: только вердикты — очки считает движок. */

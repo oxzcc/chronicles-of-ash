@@ -9,6 +9,7 @@ import {
   type GameEvent, type TurnDeps,
 } from "../src/index";
 
+import { generatedEntity } from "../src/arkham-horror";
 import { ARKHAM_CONTROL_CASES } from "../src/arkham-control";
 
 const draft: CharacterDraft = { name: "Альдрик", gender: "m", race: "human", cls: "fighter", base: { ...getWorld("fantasy").rules.recommended.fighter! }, skills: ["Внимательность", "Убеждение"] };
@@ -49,7 +50,7 @@ describe("новая игра", () => {
     const seed = arkham.fallbackCase!;
     const router = scriptedRouter([{ ...seed, questions: [{ text: "Кто?", answer: "Ответ" }] }, editedProof()]);
     const g = await newGame({
-      router, tier: "free", rng: mulberry32(1), seed: "evidence",
+      router, tier: "free", rng: mulberry32(1), seed: Array.from({ length: 20 }, (_, index) => `evidence-${index}`).find((seed) => !generatedEntity(seed))!,
       draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: "Темнота", base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
     });
     expect(g.usedFallback).toBe(false);
@@ -61,7 +62,7 @@ describe("новая игра", () => {
     const seed = arkham.fallbackCase!;
     const router = { ...scriptedRouter([seed, editedProof("Уточнённое показание.")]), isFake: false };
     const g = await newGame({
-      router, tier: "free", rng: mulberry32(1), seed: "proof-edit",
+      router, tier: "free", rng: mulberry32(1), seed: Array.from({ length: 20 }, (_, index) => `proof-edit-${index}`).find((seed) => !generatedEntity(seed))!,
       draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: "Темнота", base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
     });
     expect(g.usedFallback).toBe(false);
@@ -563,6 +564,72 @@ describe("ход", () => {
   });
 });
 
+describe("сущности в штатной генерации дел", () => {
+  it.each(["last-lantern", "borrowed-reflection"] as const)("%s: адрес проверяется после двух независимых улик", async (entity) => {
+    const arkham = getWorld("arkham");
+    const seed = Array.from({ length: 20 }, (_, index) => `generated-horror-${index}`).find((value) => generatedEntity(value) === entity)!;
+    const source = arkham.fallbackCase!;
+    const router = { ...scriptedRouter([source, {
+      sources: ["протокол", "письмо", "журнал дежурного", "пояснение очевидца"].map((name) => ({ kind: "document", name })),
+      twist: "Появилось новое свидетельство.", verdict: "accept",
+    }]), isFake: false };
+    let state = await newGame({
+      router, tier: "free", seed, rng: mulberry32(1),
+      draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: ARKHAM_CONTROL_CASES[entity].phobia,
+        base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
+    });
+    const horror = state.campaign.case!.horror!;
+    const { number, leads, clue: finalClue } = horror.generated!;
+    const site = horror.access!.location;
+    const address = entity === "last-lantern" ? `северный настил ${number}` : `восточный читальный зал ${number}`;
+    const districtless = entity === "last-lantern" ? `настил ${number}` : `читальный зал ${number}`;
+    expect(state.usedFallback).toBe(false);
+    expect(horror.generated!.entity).toBe(entity);
+    expect(horror.control).toBeUndefined();
+    expect(publicCampaign(state.campaign).locations.some((loc) => loc.id === site)).toBe(false);
+
+    const prior: Awaited<ReturnType<typeof playTurn>>["records"] = [];
+    const turnDeps = deps({ router: scriptedRouter([]), rng: () => 0 });
+    const step = async (input: Parameters<typeof playTurn>[3]) => {
+      const result = await playTurn(turnDeps, state, prior, input);
+      prior.push(...result.records);
+      return result.records.at(-1)!;
+    };
+    await step({ kind: "start" });
+    await step({ kind: "leave" });
+    await expect(step({ kind: "travel", to: site })).rejects.toThrow(/адреса/);
+    await step({ kind: "lookup", query: address });
+    expect(state.campaign.case!.known).not.toContain(site);
+    const proofs = leads.map((id) => state.campaign.case!.clues.find((lead) => lead.id === id)!);
+    expect(new Set(proofs.map((lead) => lead.at)).size).toBe(2);
+    for (const proof of proofs) {
+      const arrival = await step({ kind: "travel", to: proof.at });
+      await step({ kind: "choice", index: arrival.suggestions.findIndex((item) => item.text === "Изучить местные записи о происшествии") });
+      expect(proof.found).toBe(true);
+      await step({ kind: "leave" });
+      expect(state.campaign.case!.known).not.toContain(site);
+      if (proof === proofs[0]) {
+        await step({ kind: "lookup", query: address });
+        expect(state.campaign.case!.known).not.toContain(site);
+      }
+    }
+    await step({ kind: "lookup", query: districtless });
+    expect(state.campaign.case!.known).not.toContain(site);
+    await step({ kind: "lookup", query: address });
+    expect(state.campaign.case!.known).toContain(site);
+    state = JSON.parse(JSON.stringify(state));
+    const contact = await step({ kind: "travel", to: site });
+    expect(contact.beats[0]?.illustration).toBe(ARKHAM_CONTROL_CASES[entity].illustration);
+    expect(contact.suggestions[0]?.text).toBe(ARKHAM_CONTROL_CASES[entity].prepared.choice);
+    await expect(step({ kind: "action", text: "Нападаю" })).rejects.toThrow(/выбери/);
+    const result = await step({ kind: "choice", index: entity === "last-lantern" ? 0 : 1 });
+    expect(state.campaign.combat).toBeNull();
+    expect(result.applied?.sanity).toBe(entity === "last-lantern" ? 0 : -2);
+    expect(state.campaign.case?.clues.find((item) => item.id === finalClue)?.found).toBe(true);
+    expect(state.campaign.case?.questions[2]?.evidence).toEqual([...leads, finalClue]);
+  });
+});
+
 describe("контрольные сцены мистического ужаса", () => {
   it.each(["last-lantern", "borrowed-reflection"] as const)("%s решается без боя и подтверждает разгадку", async (id) => {
     const control = ARKHAM_CONTROL_CASES[id];
@@ -656,6 +723,29 @@ describe.skipIf(!url)("база", () => {
     await saveTurn(db, c2, r2.state, r2.records);
     expect((await campaignTurns(db, id)).at(-1)!.effects.map((e) => e.kind)).toEqual(["gold", "item"]);
     await expect(loadCampaign(db, crypto.randomUUID(), id)).rejects.toThrow(/не найдена/);
+  });
+
+  it("сохраняет иллюстрацию и варианты сценарной встречи без ответа модели", async () => {
+    const uid = crypto.randomUUID();
+    await ensureUser(db, uid);
+    const arkham = getWorld("arkham");
+    const state = await newGame({
+      router: fakeRouter(), tier: "free", rng: mulberry32(1), seed: "saved-horror", controlCase: "last-lantern",
+      draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "journalist", phobia: "Темнота",
+        base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
+    });
+    const access = state.campaign.case!.horror!.access!;
+    access.found = true;
+    state.campaign.case!.known.push(access.location);
+    state.campaign.current = CASE_HUB_ID;
+    const id = await createCampaign(db, uid, state);
+    const loaded = await loadCampaign(db, uid, id);
+    const encounter = await playTurn(deps(), loaded.state, loaded.recent, { kind: "travel", to: access.location });
+    await saveTurn(db, loaded, encounter.state, encounter.records);
+    const reopened = await loadCampaign(db, uid, id);
+    expect(reopened.state.campaign.case?.horror?.stage).toBe("contact");
+    expect(reopened.recent.at(-1)?.beats[0]?.illustration).toBe(ARKHAM_CONTROL_CASES["last-lantern"].illustration);
+    expect(reopened.recent.at(-1)?.suggestions).toEqual(encounter.records[0]?.suggestions);
   });
 
   it("проверка хранится между запросами, отмена защищена от записи из устаревшего состояния", async () => {

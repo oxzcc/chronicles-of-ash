@@ -104,7 +104,12 @@ export interface CaseState {
   limit: number;
   /** Сколько рассудка герой потерял в этом деле (срывы тоже на счету). */
   sanityLost: number;
-  horror?: { control: string; stage: "approach" | "contact" | "resolved"; access?: { location: string; found: boolean } };
+  horror?: {
+    control?: string;
+    stage: "approach" | "contact" | "resolved";
+    access?: { location: string; found: boolean };
+    generated?: { entity: string; number: string; leads: string[]; clue: string };
+  };
   result: CaseResult | null;
   /** Поворот в середине дела: наступает, когда найдена половина ключевых улик (не меньше двух). */
   twist?: string;

@@ -155,7 +155,7 @@ export async function saveTurn(
           narration: r.narration,
           speaker: r.speaker,
           line: r.line,
-          response: { ...(r.response ?? {}), suggestions: r.suggestions, combatEvents: r.combatEvents, ...(r.raw ? { raw: r.raw } : {}) },
+          response: { ...(r.response ?? {}), beats: r.beats, suggestions: r.suggestions, combatEvents: r.combatEvents, ...(r.raw ? { raw: r.raw } : {}) },
           applied: r.applied,
           rolls: r.rolls,
           model: r.model,

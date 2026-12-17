@@ -491,7 +491,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const titleCard = !closureActive && enter?.phase === "title";
   const beat = beats[Math.min(cursor, beats.length - 1)];
   const horrorActive = w.case?.horrorActive;
-  const illustration = !closureActive && !titleCard ? beat?.illustration : undefined;
+  const illustration = !closureActive && !titleCard
+    ? beat?.illustration ?? (horrorActive ? scene?.illustrations?.[w.current] : undefined)
+    : undefined;
   const bgUrl = illustration && !failedBackgrounds.has(illustration) ? illustration : locationBg;
   // Кадр героя: говорит он сам, на сцене остаётся собеседник — приглушённо, как при голосе рассказчика.
   const heroLine = !!beat?.hero;

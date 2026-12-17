@@ -2,6 +2,7 @@ import { createCharacter, hashStr, layoutCampaign, layoutCase, validateDraft, ty
 import { addUsage, backstoryPrompt, caseEvidencePrompt, casePrompt, emptyUsage, extractJson, questPrompt, type ModelRouter, type Tier, type Usage } from "@ash/llm";
 import { isWorldId, worldOf, type World } from "@ash/worlds";
 import { arkhamControlCase, prepareControlAddress } from "./arkham-control";
+import { attachGeneratedHorror, entityPremise, generatedEntity, generatedHorrorSeed } from "./arkham-horror";
 import { progressTracker, type GenProgress } from "./progress";
 import { GameError, type GameState } from "./types";
 
@@ -103,14 +104,16 @@ export async function newGame(o: {
   // Замешан ли в деле кто-то из своих (наставник, союзники) — редкий бросок кода, не решение модели.
   const insider = isCase && !!world.cast && o.rng() < world.cast.insiderChance;
   const layout = (seed: object) => (isCase ? layoutCase(world.rules, seed as CaseSeed, o.seed) : layoutCampaign(world.rules, seed as QuestSeed, o.seed));
-  const anomaly = caseAnomalies[hashStr(o.seed) % caseAnomalies.length];
-  const prompt = isCase ? casePrompt(world, character, 8, insider, anomaly) : questPrompt(world, character);
+  const entity = world.id === "arkham" ? generatedEntity(o.seed) : undefined;
+  const premise = entity ? entityPremise(entity) : undefined;
+  const anomaly = premise?.anomaly ?? caseAnomalies[hashStr(o.seed) % caseAnomalies.length];
+  const prompt = isCase ? casePrompt(world, character, 8, insider, anomaly, premise?.constraint) : questPrompt(world, character);
   const progress = o.onProgress ? progressTracker({ kind: isCase ? "case" : "quest", thinkingLabel: world.ui.starting, onProgress: o.onProgress }) : null;
   progress?.start();
   // Если провайдер не присылает рассуждения, полоса идёт по времени — её подталкивает таймер.
   const ticker = progress ? setInterval(() => progress.tick(), 500) : null;
   try {
-    for (let attempt = 0; (attempt < 2 || (attempt === 2 && caseDraft)) && !campaign; attempt++) {
+    for (let attempt = 0; (premise ? attempt < 4 : attempt < 2 || (attempt === 2 && caseDraft)) && !campaign; attempt++) {
       const editing = !!caseDraft;
       if (editing) progress?.edit();
       else if (attempt > 0) progress?.retry();
@@ -120,20 +123,30 @@ export async function newGame(o: {
         temperature: caseDraft ? 0.35 : isCase ? 0.7 : 1,
         onReasoning: progress ? (n) => progress.reasoning(n) : undefined,
         onText: progress ? (_d, full) => progress.text(full) : undefined,
-        messages: [{ role: "user", content: caseDraft ? caseEvidencePrompt(caseDraft.seed, caseDraft.slots) : prompt }],
+        messages: [{ role: "user", content: caseDraft ? caseEvidencePrompt(caseDraft.seed, caseDraft.slots, premise?.constraint) : prompt }],
       });
       usage = addUsage(usage, r.usage);
       const raw = extractJson(r.text);
       try {
         if (raw && typeof raw === "object") {
-          const seed = caseDraft ? reviseCaseEvidence(caseDraft.seed, caseDraft.slots, raw as { sources?: unknown; twist?: unknown }) : raw;
-          if (!seed) break;
-          const candidate = layout(seed);
+          const revision = raw as { sources?: unknown; twist?: unknown; verdict?: unknown };
+          const seed = caseDraft
+            ? (!premise || revision.verdict === "accept") && reviseCaseEvidence(caseDraft.seed, caseDraft.slots, revision)
+            : raw;
+          if (!seed) throw new Error("Проверка черновика не пройдена");
+          const site = editing && entity ? generatedHorrorSeed(seed as CaseSeed, entity, o.seed) : null;
+          if (editing && entity && !site) throw new Error("Не удалось разместить скрытый адрес");
+          const candidate = layout(site?.seed ?? seed);
+          if (site && entity && !attachGeneratedHorror(candidate, entity, site)) throw new Error("Нет независимых адресных зацепок");
           const questions = candidate.case?.questions;
           const ready = !questions || (questions.length === 3 && questions.every((q) => q.evidence?.length));
           if (candidate.case && !editing && (!o.router.isFake || !ready)) {
             const slots = caseEvidenceSlots(raw as CaseSeed, candidate.case.known);
-            if (slots.length === 4) caseDraft = { seed: raw as CaseSeed, slots };
+            if (slots.length === 4) {
+              const draft = raw as CaseSeed;
+              if (premise && draft.facts && typeof draft.facts === "object") draft.facts = { ...draft.facts, sign: premise.sign };
+              caseDraft = { seed: draft, slots };
+            }
           } else if (ready) {
             campaign = candidate;
           }
@@ -141,7 +154,10 @@ export async function newGame(o: {
       } catch {
         campaign = null;
       }
-      if (editing) break;
+      if (editing) {
+        if (!premise) break;
+        caseDraft = undefined;
+      }
     }
   } finally {
     if (ticker) clearInterval(ticker);
