@@ -239,7 +239,7 @@ describe("мир Аркхэма", () => {
     expect(g.character.world).toBe("arkham");
     expect(g.campaign.locations[0]!.type).toBe("office");
     const a = await playTurn(deps(), g, [], { kind: "start" });
-    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-12");
+    expect(a.records[0]!.promptVersion).toBe("gm-10+arkham-13");
     expect(g.campaign.npc?.name).toBe("Сержант Маллой");
     const b = await playTurn(deps(), g, a.records, { kind: "action", text: "Нападаю на громилу" });
     expect(g.campaign.combat).toBeNull();
@@ -397,11 +397,58 @@ describe("мир Аркхэма", () => {
     expect(emotions).toEqual([]);
     expect(rec.response!.move).toBeNull();
     expect(rec.response!.speaker).toBeNull();
-    expect(rec.beats.map((b) => b.speaker)).toEqual([null, null]);
-    expect(rec.beats.map((b) => b.emotion)).toEqual([undefined, undefined]);
-    expect(rec.applied!.rejected.join()).toMatch(/следующий адрес выбирает игрок на улице/);
+    expect(rec.narration).not.toContain(other.name);
+    expect(rec.narration).not.toContain("Что вы здесь делаете?");
+    expect(rec.usage.outputTokens).toBe(2);
     expect(w.memory ?? []).not.toContainEqual(expect.objectContaining({ name: person.name }));
   });
+  it("Шёпот в затопленном подвале: выход из бара и визит к мельнице меняют сцену только через движок", async () => {
+    const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "confine" });
+    const w = g.campaign;
+    const bar = w.locations.find((l) => l.id === w.current)!;
+    bar.name = "Подвал «Синий кальмар»";
+    const mill = w.locations.find((l) => l.id !== bar.id && l.id !== CASE_HUB_ID)!;
+    mill.name = "Затопленный подвал мельницы Блэквуда";
+    w.case!.known.push(mill.id);
+
+    const failedCheck = "Тео зовёт вышибалу и выставляет тебя на улицу.";
+    const legacyAction = "Выхожу на улицу и иду в сторону воды";
+    const events: string[] = [];
+    const context = deps({
+      rng: () => 0,
+      onArrive: async () => { events.push("arrive:" + w.current); },
+      emit: (event) => { if (event.type === "beats") events.push(...event.beats.map(({ text }) => text)); },
+      router: scriptedRouter([
+        { beats: [{ speaker: null, text: failedCheck }], suggestions: [{ text: legacyAction }] },
+        { beats: [{ speaker: null, text: "Тео требует, чтобы ты ушла. Вышибала ждёт у двери." }], suggestions: [{ text: "Спрашиваю Тео про мельницу Блэквуда" }] },
+        { beats: [{ speaker: null, text: "Ты прибываешь к мельнице Блэквуда." }], suggestions: [{ text: "Осматриваю затопленный подвал" }] },
+      ]),
+    });
+    const earlier = { kind: "start" as const, action: "", narration: "", speaker: null, line: "", rolls: [], suggestions: [
+      { text: "Говорю, что конверты — это подлог", check: { skill: "Убеждение", dc: 15, caseCheck: {
+        kind: "risk" as const, skill: "Убеждение", dc: 15, approach: "talk" as const, obstacle: "Тео торгуется",
+        edge: "none" as const, stake: "Тео позовёт вышибалу.", failure: failedCheck,
+      } } },
+      { text: legacyAction },
+    ] };
+    await expect(playTurn(context, g, [earlier], { kind: "choice", index: 1 })).rejects.toThrow(/воспользуйся выходом/);
+    const loss = await playTurn(context, g, [earlier], { kind: "choice", index: 0 });
+    expect(w.current).toBe(bar.id);
+    expect(loss.records[0]?.rolls).toHaveLength(1);
+    expect(loss.records[0]?.narration).toContain("Вышибала ждёт у двери.");
+    expect(loss.records[0]?.suggestions).toEqual([{ text: "Спрашиваю Тео про мельницу Блэквуда" }]);
+    expect(events.join()).not.toContain(failedCheck);
+
+    events.length = 0;
+    const left = await playTurn(context, g, loss.records, { kind: "leave" });
+    expect(events[0]).toBe("arrive:" + CASE_HUB_ID);
+    expect(left.records[0]).toMatchObject({ kind: "leave", suggestions: [] });
+    events.length = 0;
+    const arrived = await playTurn(context, g, left.records, { kind: "travel", to: mill.id });
+    expect(events[0]).toBe("arrive:" + mill.id);
+    expect(arrived.records[0]?.suggestions).toEqual([{ text: "Осматриваю затопленный подвал" }]);
+  });
+
   it("нераскрытое дело: рассказчик получает и называет именно этот кодовый исход", async () => {
     const g = await newGame({ router: fakeRouter(), tier: "free", draft: arkhamDraft, rng: mulberry32(1), seed: "unsolved" });
     const close = await playTurn(deps(), g, [], { kind: "close", answers: { a1: "Дворецкий", a2: "Несчастный случай" } });

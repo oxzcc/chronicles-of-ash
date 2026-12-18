@@ -258,6 +258,8 @@ describe("промпты по мирам", () => {
     const { gmRules, promptVersion, questPrompt, rollCheckTool } = await import("../src/index");
     const a = gmRules(arkham);
     expect(a).toContain("РАССЛЕДОВАНИЕ:");
+    expect(a).toContain("move всегда null");
+    expect(a).not.toContain("укажи в move точное название");
     expect(a).toContain('"race":"human"');
     expect(a).not.toMatch(/Baldur|тёмно-фэнтезийн|золот/);
     expect(gmRules(world)).not.toContain("РАССЛЕДОВАНИЕ:");
@@ -269,7 +271,7 @@ describe("промпты по мирам", () => {
     expect(a).toContain("ПОСТОЯННЫЕ ЛИЦА:");
     expect(a).toContain(`доктор Сайлас Уэйкфилд (наставник, отставной профессор антропологии): ${arkham.cast!.mentor.look}.`);
     expect(gmRules(world)).not.toContain("ПОСТОЯННЫЕ ЛИЦА");
-    expect(promptVersion(arkham)).toBe("gm-10+arkham-12");
+    expect(promptVersion(arkham)).toBe("gm-10+arkham-13");
     expect(promptVersion(world)).toBe("gm-10");
     expect(rollCheckTool(arkham.rules).parameters).toMatchObject({ properties: { skill: { enum: expect.arrayContaining(["Психология", "Оккультизм"]) } } });
     expect(JSON.stringify(rollCheckTool(arkham.rules))).not.toContain("Магия");
@@ -288,7 +290,7 @@ describe("промпты по мирам", () => {
     const camp = layoutCampaign(arkham.rules, arkham.fallbackQuest, "s");
     const r = await runNarratorTurn({ world: arkham, provider: new FakeProvider(), model: "fake", worldBible: "", scene: { character: hero, campaign: camp, history: [], action: "Осматриваюсь" }, rng: mulberry32(2) });
     expect(r.response.speaker?.name).toBe("Сержант Маллой");
-    expect(r.promptVersion).toBe("gm-10+arkham-12");
+    expect(r.promptVersion).toBe("gm-10+arkham-13");
   });
 });
 
@@ -312,8 +314,8 @@ describe("дело в промптах", () => {
     expect(inHouse).toContain("[c1] Дом Вейлов на Сосновой улице (L1) — не найдена, ключевая");
     expect(inHouse).not.toContain("[c6]");
     expect(p).toMatch(/Места, о которых герой ещё не знает: Бакалея Финнегана \(L4/);
-    expect(p).toContain("из текущей сцены — никак; выход на улицу выполняет игра");
-    expect(p).toContain("никуда через рассказ");
+    expect(p).toContain("СЦЕНА ЗАКРЕПЛЕНА ЗА ТЕКУЩИМ АДРЕСОМ");
+    expect(p).not.toContain("Куда можно пойти");
     expect(p).toContain("Визиты: 0 из 10.");
   });
   it("ответ мастера несёт улики и адреса", () => {

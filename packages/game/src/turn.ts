@@ -16,6 +16,7 @@ import { toHistory, type Recordish } from "./history";
 import { previewMarks, proposedFromFinds, resolveMarks, tagLast } from "./marks";
 import { normalizeEmotions } from "./emotions";
 import { caseCheckAllowed, guardedEntrance, pushCaseCheck, rememberCaseCheck } from "./case-checks";
+import { crossesCaseBoundary, localCaseCheck } from "./case-scene";
 import { contactGear, supportedCaseOption } from "./arkham-gear";
 
 export const MAX_ACTION_LENGTH = 500;
@@ -142,39 +143,30 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     if (opts.caseCheck && rolled && !rolled.success) {
       action += `\n[Последствие провала] ${opts.caseCheck.failure} Продолжи расследование из этой ситуации и дай новый факт или возможность. Само указанное осложнение игра добавит отдельной репликой; если герой ищет доступную ключевую улику, дай её несмотря на провал.`;
     }
-    // У проверки, перехода и других специальных ходов итог может изменить порядок реплик.
-    const streamCaseChoice = resolveWithoutRoll && kind === "choice" && w.current !== CASE_HUB_ID;
-    const previousBeats = streamCaseChoice
-      ? ([...prior].reverse().find((turn) => turn.kind !== "lookup" && turn.kind !== "checkOffer")?.beats ?? [])
-      : [];
-    let streamedCount = 0;
     const r = await runNarratorTurn({
       provider, model, world, worldBible: deps.worldBible, rng: deps.rng, signal: deps.signal, onModelCall: deps.onModelCall,
       initialReasoningEffort: arkham && rolled ? "none" : undefined,
       scene: { character: c, campaign: w, history: history(), action, questioned: rolled?.success ? w.npc?.name : undefined },
-      onBeats: !arkham
-        ? (beats) => deps.emit?.({ type: "beats", beats: previewMarks(c, w, withEmotions(beats)) })
-        : streamCaseChoice ? (beats) => {
-          // Реплики с находками и повтором ждут итоговой проверки движком.
-          const boundary = beats.findIndex((beat) => beat.refs?.length ||
-            (beat.speaker && !speakerAllowed(beat.speaker)) ||
-            previousBeats.some((old) => old.text.trim() === beat.text.trim()));
-          const ready = boundary < 0 ? beats : beats.slice(0, boundary);
-          if (ready.length <= streamedCount) return;
-          streamedCount = ready.length;
-          const plain = ready.map(({ speaker, text, emotion }) => ({ speaker, text, emotion }));
-          deps.emit?.({ type: "beats", beats: [...records.flatMap((record) => record.beats), ...normalizeEmotions(world, plain)] });
-        } : undefined,
+      // В Аркхэме ответ сначала проходит целиком проверку границ сцены.
+      onBeats: !arkham ? (beats) => deps.emit?.({ type: "beats", beats: previewMarks(c, w, withEmotions(beats)) }) : undefined,
       onRoll: (roll) => deps.emit?.({ type: "roll", roll }),
-      onSpeaker: (speaker) => {
-        if (speakerAllowed(speaker.name)) deps.onSpeaker?.(speaker);
-      },
+      onSpeaker: !arkham ? (speaker) => deps.onSpeaker?.(speaker) : undefined,
+      validateResponse: w.case ? (response) => {
+        if (response.move || response.suggestions.some(({ text, check }) =>
+          crossesCaseBoundary(w, text) || (check?.caseCheck && (
+            crossesCaseBoundary(w, check.caseCheck.failure) ||
+            (check.caseCheck.push && [check.caseCheck.push.text, check.caseCheck.push.failure].some((part) => crossesCaseBoundary(w, part)))
+          ))) ||
+          (kind !== "travel" && response.beats.some((beat) => !beat.speaker && crossesCaseBoundary(w, beat.text)))) {
+          return "Смена адреса выполняется игрой. Оставь героя в текущей локации и перепиши реплики, варианты и последствия проверок в её пределах.";
+        }
+      } : undefined,
       allowChecks: !opts.preRolls?.length && !resolveWithoutRoll,
       offerCheck: opts.offerCheck && w.case ? (args) => {
         const check = parseCaseCheck(args, R);
         if (!check) return "Опиши исход без броска. Для проверки нужны ощутимая ставка и разные последствия.";
         if (!caseCheckAllowed(w, c, check, label)) return "Это препятствие уже разрешено этим подходом. Продолжи из известного исхода без повторного броска.";
-        w.case!.pendingCheck = { id: randomUUID(), text: label, check };
+        w.case!.pendingCheck = { id: randomUUID(), text: label, check: localCaseCheck(w, check) };
         return null;
       } : undefined,
     }).catch((error: unknown) => {
@@ -197,6 +189,11 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     }
     // Промпт — не граница безопасности: даже ошибочный combat от модели не включает режим мира.
     if (!combatEnabled) resp.combat = null;
+    if (arkham && resp.speaker && speakerAllowed(resp.speaker.name)) deps.onSpeaker?.(resp.speaker);
+    if (w.case && r.degraded && !r.response.beats.length) {
+      resp.beats = [{ speaker: null, text: "Ты остаёшься на месте. Здесь можно продолжить осмотр или воспользоваться выходом." }];
+      resp.narration = beatsText(resp.beats);
+    }
     resp.beats = withEmotions(resp.beats);
     if (opts.caseCheck && rolled && !rolled.success) {
       const failure = opts.caseCheck.failure;
@@ -238,10 +235,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         applied.notes.push(`переход: ${m.to.name}${m.timeUp ? " (визиты кончились)" : ""}`);
         await deps.onArrive?.();
       }
-    } else if (opts.allowMove && w.case && resp.move) {
-      applied.rejected.push("move: в деле следующий адрес выбирает игрок на улице");
     }
-    if (w.case) resp.move = null;
     // Память о людях: карточки у всех, кто говорил; заметки мастера — только о них.
     const speakers = [...new Set(resp.beats.flatMap((b) => (b.speaker ? [b.speaker] : [])))].map((name) => ({ name, role: resp.speaker && sameName(resp.speaker.name, name) ? resp.speaker.role : "" }));
     const people = applyNpcNotes(w, speakers, resp.npcs);
@@ -512,6 +506,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       if (combatEnabled && w.combat) throw new GameError("Идёт бой — выбери действие в бою.");
       const text = input.text.trim().slice(0, MAX_ACTION_LENGTH);
       if (!text) throw new GameError("Напиши, что делает герой.");
+      if (w.case && crossesCaseBoundary(w, text)) throw new GameError("Для смены адреса воспользуйся выходом и выбери место на улице.");
       const { resp, offered } = await narrate("action", text, text, { allowMove: true, offerCheck: arkham && !!w.case && w.current !== CASE_HUB_ID });
       if (offered) break;
       await maybeStartCombat(resp);
@@ -589,6 +584,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         sceneRecord("choice", pick.text, lead.text, [], collectControlClue(lead.id));
         break;
       }
+      if (w.case && crossesCaseBoundary(w, pick.text)) throw new GameError("Для смены адреса воспользуйся выходом и выбери место на улице.");
       if (control && pick.text === inspectChoice) {
         const clue = localClue();
         if (!clue || w.current === "L3") throw new GameError("Эта находка уже неактуальна.", 409);
@@ -597,7 +593,8 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       }
       let action = pick.text;
       const preRolls: TurnRecord["rolls"] = [];
-      const check = pick.check?.caseCheck;
+      const storedCheck = pick.check?.caseCheck;
+      const check = storedCheck && w.case ? localCaseCheck(w, storedCheck) : storedCheck;
       const original = pick.equipment && check && last?.suggestions?.find((item) =>
         !item.equipment && item.check?.caseCheck?.obstacle === check.obstacle);
       const approachText = original ? original.text : pick.text;
@@ -626,7 +623,9 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       break;
     }
     case "confirmCheck": {
-      const { text, check } = pendingCheck!;
+      const { text, check: storedCheck } = pendingCheck!;
+      if (crossesCaseBoundary(w, text)) throw new GameError("Для смены адреса воспользуйся выходом и выбери место на улице.");
+      const check = localCaseCheck(w, storedCheck);
       if (!caseCheckAllowed(w, c, check, text)) throw new GameError("Эта проверка уже неактуальна.", 409);
       const roll = await rollCheck(check);
       rememberCaseCheck(w, c, check, text, roll);
@@ -648,12 +647,8 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       }
       // Состояние, фон и отсутствие собеседника меняются до первой реплики о выходе.
       await deps.onArrive?.();
-      if (control) {
-        sceneRecord("leave", `Выход из «${t.from.name}»`, "На улице холодно. Можно выбрать следующий адрес.");
-        break;
-      }
-      await narrate("leave", `Выход из «${t.from.name}»`, systemActions.leave(t.from.name, t.to.name));
-      await checkBroken();
+      const next = w.case!.visits >= w.case!.limit ? "Время подводить итоги дела." : "Можно выбрать следующий адрес.";
+      sceneRecord("leave", `Выход из «${t.from.name}»`, `Ты выходишь на улицу. ${next}`);
       break;
     }
     case "travel": {

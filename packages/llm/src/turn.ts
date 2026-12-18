@@ -68,6 +68,8 @@ export interface NarratorTurnOptions {
   onSpeaker?: (speaker: Speaker) => void;
   /** false — модели не даётся roll_check (например, проверка уже брошена игрой). */
   allowChecks?: boolean;
+  /** Причина отклонения ответа до выдачи текста и применения результата. */
+  validateResponse?: (response: GmResponse) => string | undefined;
   /** В Аркхэме инструмент предлагает бросок. null — предложение принято, строка — причина отказа. */
   offerCheck?: (args: Record<string, unknown>) => string | null;
   /** Бросок сделан — клиент показывает анимацию до продолжения текста. */
@@ -138,6 +140,11 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
   for (let step = 0; step < MAX_CHECKS_PER_TURN + 2; step++) {
     const allowTools = canAsk && !offered && rolls.length < MAX_CHECKS_PER_TURN;
     let parsedResponse: ReturnType<typeof parseGmResponse> | undefined;
+    const parse = (text: string) => {
+      const parsed = parseGmResponse(text, rules);
+      const error = o.validateResponse?.(parsed.ok ? parsed.value : parsed.fallback);
+      return error ? { ok: false as const, error, fallback: gmResponseSchema(rules).parse({}) } : parsed;
+    };
     const reasoningEffort = reason === "initial" ? o.initialReasoningEffort
       : reason === "retry_invalid_response" && retryAfterLimit ? "none" : undefined;
     const res = await timedCompletion(o.provider, {
@@ -151,7 +158,7 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
       onText: (o.offerCheck && allowTools) || (o.world.id === "arkham" && retried) ? undefined : onText,
     }, reason, o.onModelCall, (result) => {
       if (allowTools && result.toolCalls.some((call) => call.name === ROLL_CHECK)) return { outcome: "check_requested" };
-      const parsed = parsedResponse = parseGmResponse(result.text, rules);
+      const parsed = parsedResponse = parse(result.text);
       return parsed.ok ? { outcome: "ok" } : { outcome: "invalid_response", responseError: parsed.error };
     });
     requests++;
@@ -184,7 +191,7 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
       continue;
     }
 
-    const parsed = parsedResponse ?? parseGmResponse(res.text, rules);
+    const parsed = parsedResponse ?? parse(res.text);
     if (parsed.ok) {
       return { response: parsed.value, rolls, usage, model, promptVersion: promptVersion(o.world), requests, degraded: false, rawText: res.text };
     }
