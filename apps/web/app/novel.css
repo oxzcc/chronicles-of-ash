@@ -53,7 +53,7 @@
 .novel-profile section:last-of-type{grid-column:3}
 .novel-profile h2,.novel-profile h3{font:500 clamp(23px,2vw,36px) NovelSC;margin:.6em 0 .25em}
 .novel-profile p{margin:.35em 0}
-.novel-profile img{position:absolute;left:30%;width:40%;height:90%;object-fit:contain;object-position:bottom;bottom:0;animation:emerge .65s}
+.novel-profile>img{position:absolute;left:30%;width:40%;height:90%;object-fit:contain;object-position:bottom;bottom:0;animation:emerge .65s}
 .novel-profile .novel-meters{right:41%;width:18%}
 .novel-profile .novel-x{top:auto;bottom:7%}
 .novel-profile section b{display:inline-block;width:2em;color:#8eefb7}
@@ -134,7 +134,7 @@
  .novel-tools{right:1vw;bottom:28%;--size:50px}
  .novel-meters{right:1vw;width:64px}
  .novel-profile{display:block;overflow:auto;padding:5vh 6vw}
- .novel-profile img{position:static;height:45vh;width:100%}
+ .novel-profile>img{position:static;height:45vh;width:100%}
  .novel-profile section{max-height:none;padding:1em}
  .novel-profile .novel-x{position:fixed;top:1vh}
  .novel-profile .novel-meters{position:static;width:60%;margin:1em auto}
@@ -153,7 +153,7 @@ html.still :is(.arkham-ui,.novel-profile,.arkham-dossier,.check-panel) *{animati
 .arkham-dossier[data-state=closed]{animation:emerge .24s reverse both}
 .novel-profile[data-state=closed]{animation:breathe-in .43s reverse both}
 .novel-profile[data-state=closed] section{animation:reveal-sheet .33s reverse both}
-.novel-profile[data-state=closed] img{animation:emerge .43s reverse both}
+.novel-profile[data-state=closed]>img{animation:emerge .43s reverse both}
 html.still :is(.novel-profile,.arkham-dossier,.check-panel,.conclude-prompt){animation:none!important}
 .arkham-ui .vn-dock-close:has(.error) .case-close{max-height:65dvh}
 .arkham-ui .vn-dock-close .error{background:#301d1d;color:white;padding:8px}

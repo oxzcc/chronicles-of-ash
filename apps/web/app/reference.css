@@ -94,14 +94,11 @@
  .novel-profile .profile-skills div{height:48px}
  .novel-profile .profile-skills small{font:700 20px NovelSC;color:#a9cbb7}
  .novel-profile .profile-fear{top:692px}
- .novel-profile section.profile-items{left:1437px;top:318px;height:530px;width:370px}
+ .novel-profile section.profile-items{left:1437px;top:318px;width:370px;height:auto}
+ .novel-profile .profile-items>*{position:static}
  .profile-items h3:first-child{font:500 40px/48px NovelSC}
- .profile-items .profile-slots{display:grid;top:81px;grid-template-columns:repeat(3,104px);grid-auto-rows:104px;gap:28px;max-height:370px;overflow:auto}
- .profile-slots>span{display:grid;place-items:center;color:transparent;font:600 18px/1.1 Novel;text-align:center}
- .profile-slots>span:hover,.profile-slots>span:nth-child(n+6){color:white;background:#071514ed}
- .profile-items h3:nth-of-type(2){top:470px;font-size:24px}
- .profile-items p{top:474px;text-align:right}
- .profile-items>small{top:520px;opacity:.6}
+ .novel-profile .profile-items .profile-slots{gap:28px;max-height:370px;margin-top:33px}
+ .profile-equipment-meta{display:none}
  .novel-profile .novel-x{inset:908px auto auto 1740px;width:100px;height:100px;background:none;color:transparent}
  .novel-profile .novel-meters>div{top:912.75px;right:841px;width:285px}
  .novel-profile .novel-meters>div+div{top:963px;right:859px;width:228px}
@@ -220,7 +217,7 @@ html.still .original-art *,html.reduce-motion .original-art *{animation:none!imp
 @keyframes book-out{to{opacity:0;transform:translate(-50%,-50%) scale(var(--novel-scale)) translateY(24px) scale(.976) rotate(-.35deg)}}
 @keyframes bookmark-in{from{translate:0 3px}}
 @keyframes tick{from{clip-path:inset(0 100% 0 0)}}
-.profile-slots>span>svg,.book-scroll,.book-surface{display:none}
+.book-scroll,.book-surface{display:none}
 .people-view img{max-width:100%}
 @media(min-width:901px){
  .novel-profile,.arkham-dossier,.profile-veil,.book-veil{--enter:cubic-bezier(.18,.72,.24,1);--exit:cubic-bezier(.76,0,.82,.28)}
@@ -231,9 +228,9 @@ html.still .original-art *,html.reduce-motion .original-art *{animation:none!imp
  .novel-profile[data-state=closed] .profile-glow{animation:glow-out .433s var(--exit) both}
  .novel-profile .profile-portrait{animation:portrait-in .38s var(--enter) .03s backwards}
  .novel-profile[data-state=closed] .profile-portrait{animation:portrait-out .253s var(--exit) .02s both}
- .novel-profile :is(section,#profile-info-art,#profile-equipment-art){--offset:42px;animation:page-in .5s var(--enter) .07s backwards}
+ .novel-profile :is(section,#profile-info-art){--offset:42px;animation:page-in .5s var(--enter) .07s backwards}
  .novel-profile :is(.profile-info,#profile-info-art){--offset:-42px}
- .novel-profile[data-state=closed] :is(section,#profile-info-art,#profile-equipment-art){animation:page-out .333s var(--exit) .047s both}
+ .novel-profile[data-state=closed] :is(section,#profile-info-art){animation:page-out .333s var(--exit) .047s both}
  .novel-profile .novel-meters{animation:panel-in .23s var(--enter) .04s backwards}
  .novel-profile[data-state=closed] .novel-meters{animation:panel-out .153s var(--exit) .027s both}
  .novel-profile .profile-info,.novel-profile .profile-info h2{width:364px;text-align:center}
@@ -242,12 +239,6 @@ html.still .original-art *,html.reduce-motion .original-art *{animation:none!imp
  .novel-profile .profile-stats b{color:black}
  .novel-profile :is(.profile-skills,.profile-fear){text-align:left}
  .novel-profile .profile-skills small{margin-left:8px}
- .novel-profile .profile-items :is(h3:nth-of-type(2),p,small){display:none}
- .novel-profile .profile-slots>span{position:relative;color:white;overflow-wrap:anywhere;padding:6px;background:none}
- .novel-profile .profile-slots>span>:is(svg,.equipment-icon){display:block;position:absolute}
- .novel-profile .profile-slots>span>:is(svg,.equipment-icon)+span{opacity:0}
- .novel-profile .profile-slots>span:is(:hover,:focus-visible)>span{opacity:1}
- .novel-profile .profile-slots>span:is(:hover,:focus-visible)>:is(svg,.equipment-icon){opacity:.16}
  .novel-profile .meter-label{left:20px}
  .novel-profile .novel-x{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);transition:background .18s}
  .novel-profile .novel-x:hover{background:radial-gradient(ellipse,#83d5ab38,transparent 68%)}
@@ -359,7 +350,15 @@ html.still :is(.case-roll,.roll-light,.roll-shade),html.still :is(.case-roll,.ro
 .case-roll:not(:has(.training)) .BadgeArt>path:nth-of-type(-n+3){translate:68px 0}
 .case-roll:not(:has(.attribute)) .BadgeArt>path:nth-of-type(n+4){translate:-54px 0}
 
-.profile-slots .equipment-icon{object-fit:contain;max-width:100%}
+.profile-slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;overflow-y:auto;scrollbar-width:none}
+.profile-slot{display:grid;place-items:center;aspect-ratio:1;position:relative}
+.profile-slot .equipment-frame{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.profile-slot :is(.equipment-icon,.equipment-fallback){position:relative;object-fit:contain;max-width:85%;height:auto}
+.profile-slot:focus-visible{outline:2px solid #8fe6be;outline-offset:-3px}
+.novel-profile:focus{outline:none}
+.novel-profile .profile-items .profile-equipment-controls{display:grid;gap:6px;margin-top:14px}
+.profile-equipment-controls small{color:#c2c8bc}
+.profile-item-tooltip strong{display:block}
 
 .profile-item-tooltip{
  position:absolute;z-index:4;pointer-events:none;opacity:0;transition:opacity .12s;

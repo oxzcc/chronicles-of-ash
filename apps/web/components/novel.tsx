@@ -60,10 +60,6 @@ export function Profile({open, c, portrait, cost, turns, close, useKit, kitBlock
   const profile = useRef<HTMLDivElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hints = [...new Set(c.items)].flatMap(item => {
-    const hint = equipmentHint(item);
-    return hint ? [{ item, hint }] : [];
-  });
   function hideHint() {
     clearTimeout(timer.current);
     tooltip.current?.classList.remove("visible");
@@ -78,13 +74,15 @@ export function Profile({open, c, portrait, cost, turns, close, useKit, kitBlock
       window.removeEventListener("blur", hideHint);
     };
   }, [open]);
-  function showHint(item: HTMLElement, hint: string) {
+  function showHint(item: HTMLElement, title: string, hint: string) {
     hideHint();
     timer.current = setTimeout(() => {
       const panel = profile.current;
       const tip = tooltip.current;
       if (!tip || !panel || !item.matches(":hover,:focus-visible")) return;
-      tip.textContent = hint;
+      const heading = document.createElement("strong");
+      heading.textContent = title;
+      tip.replaceChildren(heading, hint);
       const bounds = panel.getBoundingClientRect();
       const box = item.getBoundingClientRect();
       const scale = bounds.width / panel.offsetWidth;
@@ -100,8 +98,9 @@ export function Profile({open, c, portrait, cost, turns, close, useKit, kitBlock
   return <Dialog.Root open={open} onOpenChange={v=>{if(!v)close()}}>
     <Dialog.Portal>
       <Dialog.Overlay className="arkham-overlay profile-veil"/>
-      <Dialog.Content ref={profile} className="novel-profile" onScrollCapture={hideHint}>
-        <ProfileArt itemCount={c.items.length} portrait={portrait} {...fills(c,274)} />
+      <Dialog.Content ref={profile} className="novel-profile" onScrollCapture={hideHint}
+        onOpenAutoFocus={e => { e.preventDefault(); profile.current?.focus(); }}>
+        <ProfileArt portrait={portrait} {...fills(c,274)} />
         <section className="profile-info">
           <Dialog.Title>{c.name}</Dialog.Title>
           <Dialog.Description>{rules.classes[c.cls]?.name}</Dialog.Description>
@@ -116,28 +115,33 @@ export function Profile({open, c, portrait, cost, turns, close, useKit, kitBlock
         <Meters c={c}/>
         <section className="profile-items">
           <h3>Снаряжение</h3>
-          <div className="profile-slots">{c.items.map((item,i)=>{
+          <div className="profile-slots">{Array.from({ length: Math.max(9, c.items.length) }, (_, i) => {
+            const item = c.items[i];
+            const frame = <svg className="equipment-frame" viewBox="1437 399 108 106" aria-hidden="true">
+              <use href={item ? "#slot-filled" : "#slot-empty"} />
+            </svg>;
+            if (!item) return <span key={i} className="profile-slot" aria-hidden="true">{frame}</span>;
             const icon = equipmentIcon(item);
             const hint = equipmentHint(item) ?? "Опиши применение предмета своим действием, если он подходит к сцене.";
-            return <span key={i} aria-label={item} aria-description={hint} tabIndex={0}
-              onPointerEnter={e => { if (e.pointerType !== "touch") showHint(e.currentTarget, hint); }}
-              onFocus={e => showHint(e.currentTarget, hint)}
+            return <span key={i} className="profile-slot" aria-label={item} aria-description={hint} tabIndex={0}
+              onPointerEnter={e => { if (e.pointerType !== "touch") showHint(e.currentTarget, item, hint); }}
+              onFocus={e => showHint(e.currentTarget, item, hint)}
               onPointerLeave={hideHint} onPointerDown={hideHint} onBlur={hideHint}>
-              {icon ? <img className="equipment-icon" src={icon} width={78} height={78} alt="" /> : <Package size={48} strokeWidth={1.3} color="#c2bca2" aria-hidden="true" />}
-              <span>{item}</span>
+              {frame}
+              {icon ? <img className="equipment-icon" src={icon} width={88} height={88} alt="" />
+                : <Package className="equipment-fallback" size={48} strokeWidth={1.3} color="#c2bca2" aria-hidden="true" />}
             </span>;
           })}</div>
-          {c.items.includes("Аптечка") && <button type="button" className="btn ghost" disabled={kitBlocked || c.hp >= c.hpMax} onClick={useKit}>
-            Использовать аптечку · {c.items.filter(item => item === "Аптечка").length}
-          </button>}
-          {c.items.includes("Аптечка") && <small>{c.hp >= c.hpMax ? "Здоровье полное." : kitBlocked ? "Перевязка сейчас недоступна." : "До +3 здоровья. Расходуется 1 аптечка."}</small>}
-          {hints.length > 0 && <details>
-            <summary>Как использовать снаряжение</summary>
-            {hints.map(({ item, hint }) =>
-              <p key={item}><strong>{item}</strong> — {hint}</p>)}
-          </details>}
-          <h3>Деньги</h3><p>{rules.money.sheet(c.gold)}</p>
-          <small>Ходов: {turns} · расход: ${cost.toFixed(3)}</small>
+          {c.items.includes("Аптечка") && <div className="profile-equipment-controls">
+              <button type="button" className="btn ghost" disabled={kitBlocked || c.hp >= c.hpMax} onClick={useKit}>
+                Использовать аптечку · {c.items.filter(item => item === "Аптечка").length}
+              </button>
+              <small>{c.hp >= c.hpMax ? "Здоровье полное." : kitBlocked ? "Перевязка сейчас недоступна." : "До +3 здоровья. Расходуется 1 аптечка."}</small>
+          </div>}
+          <div className="profile-equipment-meta">
+            <h3>Деньги</h3><p>{rules.money.sheet(c.gold)}</p>
+            <small>Ходов: {turns} · расход: ${cost.toFixed(3)}</small>
+          </div>
         </section>
         <div className="profile-item-tooltip" ref={tooltip} role="tooltip" />
         <Dialog.Close className="novel-x" aria-label="Закрыть профиль">×</Dialog.Close>
