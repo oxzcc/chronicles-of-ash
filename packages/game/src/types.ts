@@ -1,5 +1,5 @@
 import type { AppliedChanges, Campaign, Character, CheckResult, CombatEvent, CombatMove, CombatOutcome, CombatState } from "@ash/engine";
-import type { Beat, GmResponse, HistoryEntry, ModelRouter, Speaker, Suggestion, Tier, Usage } from "@ash/llm";
+import type { Beat, GmResponse, HistoryEntry, ModelCallTiming, ModelRouter, Speaker, Suggestion, Tier, Usage } from "@ash/llm";
 import type { Rng } from "@ash/engine";
 
 export interface GameState {
@@ -66,6 +66,7 @@ export interface TurnDeps {
   rng: Rng;
   signal?: AbortSignal;
   emit?: (e: GameEvent) => void;
+  onModelCall?: (timing: ModelCallTiming) => void;
   /** Сохраняет или возвращает уже определённый бросок до запроса к рассказчику. */
   commitCaseRoll?: (roll: () => CheckResult) => Promise<CheckResult>;
   /** Рассказчик назвал NPC (ещё идёт ход) — для раннего старта портрета. */

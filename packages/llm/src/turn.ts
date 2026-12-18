@@ -1,10 +1,56 @@
 import { skillCheck, type CheckResult, type Edge, type Rng } from "@ash/engine";
 import type { World } from "@ash/worlds";
 import { narratorSystemPrompt, narratorUserPrompt, promptVersion, rollCheckTool, ROLL_CHECK, type SceneContext } from "./prompts/gm";
-import { gmResponseSchema, parseGmResponse, partialBeats, partialSpeaker, type Beat, type GmResponse, type Speaker } from "./schema";
-import { addUsage, emptyUsage, type ChatMessage, type LlmProvider, type Usage } from "./types";
+import { completedBeats, gmResponseSchema, parseGmResponse, partialBeats, partialSpeaker, type Beat, type GmResponse, type Speaker } from "./schema";
+import { addUsage, emptyUsage, type ChatMessage, type CompletionRequest, type CompletionResult, type LlmProvider, type Usage } from "./types";
 
 export const MAX_CHECKS_PER_TURN = 2;
+
+export interface ModelCallTiming {
+  provider: string;
+  model: string;
+  reason: "initial" | "after_check" | "retry_invalid_response" | "utility";
+  outcome: "ok" | "check_requested" | "invalid_response" | "error";
+  durationMs: number;
+  firstTextMs: number | null;
+  finishReason?: string;
+  reasoningEffortOverride?: CompletionRequest["reasoningEffort"];
+  responseError?: string;
+  usage?: Usage;
+}
+
+export async function timedCompletion(
+  provider: LlmProvider,
+  request: CompletionRequest,
+  reason: ModelCallTiming["reason"],
+  report?: (timing: ModelCallTiming) => void,
+  classify?: (result: CompletionResult) => Pick<ModelCallTiming, "outcome" | "responseError">,
+): Promise<CompletionResult> {
+  if (!report) return provider.complete(request);
+  const start = performance.now();
+  const elapsed = () => Math.round(performance.now() - start);
+  let firstTextMs: number | null = null;
+  const base = { provider: provider.name, model: request.model, reason, reasoningEffortOverride: request.reasoningEffort };
+  let result: CompletionResult;
+  try {
+    result = await provider.complete({
+      ...request,
+      onText: (delta, full) => {
+        if (delta) firstTextMs ??= elapsed();
+        request.onText?.(delta, full);
+      },
+    });
+  } catch (error) {
+    report({ ...base, outcome: "error", durationMs: elapsed(), firstTextMs });
+    throw error;
+  }
+  const durationMs = elapsed();
+  report({
+    ...base, ...(classify?.(result) ?? { outcome: "ok" }),
+    model: result.model, durationMs, firstTextMs, finishReason: result.finishReason, usage: result.usage,
+  });
+  return result;
+}
 
 export interface NarratorTurnOptions {
   provider: LlmProvider;
@@ -14,6 +60,8 @@ export interface NarratorTurnOptions {
   scene: SceneContext;
   rng: Rng;
   signal?: AbortSignal;
+  onModelCall?: (timing: ModelCallTiming) => void;
+  initialReasoningEffort?: CompletionRequest["reasoningEffort"];
   /** Реплики по мере генерации (последняя может быть недописана). */
   onBeats?: (beats: Beat[]) => void;
   /** Карточка NPC дописана — можно ставить портрет в очередь, не дожидаясь конца хода. */
@@ -77,7 +125,7 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
         if (s) o.onSpeaker(s);
       }
     }
-    const beats = partialBeats(full);
+    const beats = o.world.id === "arkham" ? completedBeats(full) : partialBeats(full);
     const key = JSON.stringify(beats);
     if (beats.length && key !== shown) {
       shown = key;
@@ -85,16 +133,26 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
     }
   };
 
+  let reason: ModelCallTiming["reason"] = "initial";
+  let retryAfterLimit = false;
   for (let step = 0; step < MAX_CHECKS_PER_TURN + 2; step++) {
     const allowTools = canAsk && !offered && rolls.length < MAX_CHECKS_PER_TURN;
-    const res = await o.provider.complete({
+    let parsedResponse: ReturnType<typeof parseGmResponse> | undefined;
+    const reasoningEffort = reason === "initial" ? o.initialReasoningEffort
+      : reason === "retry_invalid_response" && retryAfterLimit ? "none" : undefined;
+    const res = await timedCompletion(o.provider, {
       model: o.model,
       messages,
       tools: allowTools ? [tool] : undefined,
       // Скрытые рассуждения считаются в выход: на тяжёлых сценах (ужас в подвале) 2000 не хватало и JSON обрывался.
       maxTokens: 3500,
+      reasoningEffort,
       signal: o.signal,
-      onText: o.offerCheck && allowTools ? undefined : onText,
+      onText: (o.offerCheck && allowTools) || (o.world.id === "arkham" && retried) ? undefined : onText,
+    }, reason, o.onModelCall, (result) => {
+      if (allowTools && result.toolCalls.some((call) => call.name === ROLL_CHECK)) return { outcome: "check_requested" };
+      const parsed = parsedResponse = parseGmResponse(result.text, rules);
+      return parsed.ok ? { outcome: "ok" } : { outcome: "invalid_response", responseError: parsed.error };
     });
     requests++;
     usage = addUsage(usage, res.usage);
@@ -122,15 +180,18 @@ export async function runNarratorTurn(o: NarratorTurnOptions): Promise<NarratorT
         await o.onRoll?.(roll);
         messages.push({ role: "tool", toolCallId: call.id, content: roll.summary });
       }
+      reason = "after_check";
       continue;
     }
 
-    const parsed = parseGmResponse(res.text, rules);
+    const parsed = parsedResponse ?? parseGmResponse(res.text, rules);
     if (parsed.ok) {
       return { response: parsed.value, rolls, usage, model, promptVersion: promptVersion(o.world), requests, degraded: false, rawText: res.text };
     }
     if (!retried) {
       retried = true;
+      reason = "retry_invalid_response";
+      retryAfterLimit = res.finishReason === "length";
       messages.push({ role: "assistant", content: res.text });
       messages.push({
         role: "user",

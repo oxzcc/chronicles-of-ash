@@ -132,9 +132,28 @@ describe("ход рассказчика", () => {
   });
   it("один повтор при битом JSON", async () => {
     const p = new Scripted([{ text: "просто текст" }, { text: '{"beats":[{"speaker":null,"text":"Теперь правильно."}]}' }]);
-    const r = await runNarratorTurn({ world, provider: p, model: "m", worldBible: "", scene: scene(), rng: mulberry32(1) });
+    const timings: unknown[] = [];
+    const r = await runNarratorTurn({ world, onModelCall: (timing) => timings.push(timing), provider: p, model: "m", worldBible: "", scene: scene(), rng: mulberry32(1) });
     expect(r.degraded).toBe(false);
     expect(r.requests).toBe(2);
+    expect(p.calls.map((call) => call.reasoningEffort)).toEqual([undefined, undefined]);
+    expect(timings).toMatchObject([
+      { reason: "initial", outcome: "invalid_response", responseError: "ответ не является JSON", durationMs: expect.any(Number) },
+      { reason: "retry_invalid_response", outcome: "ok", durationMs: expect.any(Number) },
+    ]);
+  });
+  it("отключает рассуждения только на повторе после лимита вывода", async () => {
+    const p = new Scripted([
+      { text: "", finishReason: "length" },
+      { text: '{"beats":[{"speaker":null,"text":"Проверка провалена."}]}' },
+    ]);
+    await runNarratorTurn({ world, provider: p, model: "m", worldBible: "", scene: scene(), rng: mulberry32(1) });
+    expect(p.calls.map((call) => call.reasoningEffort)).toEqual([undefined, "none"]);
+  });
+  it("применяет заданный уровень рассуждений к первой попытке", async () => {
+    const p = new Scripted([{ text: "не JSON" }, { text: '{"beats":[{"text":"Готово."}]}' }]);
+    await runNarratorTurn({ world, provider: p, model: "m", worldBible: "", scene: scene(), rng: mulberry32(1), initialReasoningEffort: "none" });
+    expect(p.calls.map((call) => call.reasoningEffort)).toEqual(["none", undefined]);
   });
   it("после второго провала — деградация, но ход не падает", async () => {
     const p = new Scripted([{ text: "раз" }, { text: "два" }]);
@@ -250,7 +269,7 @@ describe("промпты по мирам", () => {
     expect(a).toContain("ПОСТОЯННЫЕ ЛИЦА:");
     expect(a).toContain(`доктор Сайлас Уэйкфилд (наставник, отставной профессор антропологии): ${arkham.cast!.mentor.look}.`);
     expect(gmRules(world)).not.toContain("ПОСТОЯННЫЕ ЛИЦА");
-    expect(promptVersion(arkham)).toBe("gm-10+arkham-11");
+    expect(promptVersion(arkham)).toBe("gm-10+arkham-12");
     expect(promptVersion(world)).toBe("gm-10");
     expect(rollCheckTool(arkham.rules).parameters).toMatchObject({ properties: { skill: { enum: expect.arrayContaining(["Психология", "Оккультизм"]) } } });
     expect(JSON.stringify(rollCheckTool(arkham.rules))).not.toContain("Магия");
@@ -269,7 +288,7 @@ describe("промпты по мирам", () => {
     const camp = layoutCampaign(arkham.rules, arkham.fallbackQuest, "s");
     const r = await runNarratorTurn({ world: arkham, provider: new FakeProvider(), model: "fake", worldBible: "", scene: { character: hero, campaign: camp, history: [], action: "Осматриваюсь" }, rng: mulberry32(2) });
     expect(r.response.speaker?.name).toBe("Сержант Маллой");
-    expect(r.promptVersion).toBe("gm-10+arkham-11");
+    expect(r.promptVersion).toBe("gm-10+arkham-12");
   });
 });
 

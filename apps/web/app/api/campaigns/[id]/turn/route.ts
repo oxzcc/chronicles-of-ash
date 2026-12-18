@@ -78,9 +78,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       if (reserved && reserved.key !== rollKey) {
         throw new GameError("Заверши начатую проверку, чтобы продолжить расследование.", 409);
       }
+      const requestId = crypto.randomUUID();
+      let modelCall = 0;
       const out = await playTurn(
         {
           router: getRouter(), tier, worldBible: getWorldBible(world), rng: secureRng, signal: req.signal,
+          onModelCall: (timing) => console.info("[turn:model]", JSON.stringify({
+            requestId, campaignId: c.id, turnNo: c.turnNo + 1, inputKind: input.kind, call: ++modelCall, ...timing,
+          })),
           emit: (event) => send(event.type, event),
           commitCaseRoll: world.id === "arkham" && rollKey ? async (roll) => {
             if (reserved) return reserved.roll;

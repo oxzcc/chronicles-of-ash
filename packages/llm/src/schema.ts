@@ -372,6 +372,39 @@ export function partialBeats(text: string): Beat[] {
   return [];
 }
 
+/** Только целые объекты из первого поля beats, без восстановления оборванного JSON. */
+export function completedBeats(text: string): Beat[] {
+  const start = /^\s*(?:```(?:json)?\s*)?\{\s*"beats"\s*:\s*\[/.exec(text);
+  if (!start) return [];
+  const beats: Beat[] = [];
+  let depth = 0;
+  let objectStart = -1;
+  // Пробелы и запятые между объектами обрабатываются вместе с остальными токенами.
+  const parts = /"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]|[^"]/gy;
+  parts.lastIndex = start[0].length;
+  while (beats.length < 12) {
+    const match = parts.exec(text);
+    if (!match) break;
+    const token = match[0];
+    if (!depth) {
+      if (/^[\s,]$/.test(token)) continue;
+      if (token !== "{") break;
+      objectStart = match.index;
+    }
+    if (token === "{" || token === "[") depth++;
+    else if (token === "}" || token === "]") depth--;
+    if (depth) continue;
+    try {
+      const beat = BeatSchema.safeParse(JSON.parse(text.slice(objectStart, parts.lastIndex)));
+      if (!beat.success || !beat.data.text || hasCjk(beat.data.text)) break;
+      beats.push(beat.data);
+    } catch {
+      break;
+    }
+  }
+  return beats;
+}
+
 export type Speaker = NonNullable<z.output<ReturnType<typeof speakerSchema>>>;
 
 /**

@@ -5,7 +5,7 @@ import {
   type CaseCheck, type CheckRequest, type CombatEvent, type CombatOutcome, type TurnEffect, type Verdict,
 } from "@ash/engine";
 import {
-  addUsage, beatsText, caseActions, deducePrompt, emptyUsage, gmResponseSchema, gradePrompt, parseCaseCheck, parseDeduction, parseVerdicts, roughVerdict, runNarratorTurn, systemActions,
+  addUsage, beatsText, caseActions, deducePrompt, emptyUsage, gmResponseSchema, gradePrompt, parseCaseCheck, parseDeduction, parseVerdicts, roughVerdict, runNarratorTurn, systemActions, timedCompletion,
   type Beat, type GmResponse, type HistoryEntry, type Usage,
 } from "@ash/llm";
 import { worldOf } from "@ash/worlds";
@@ -142,11 +142,29 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     if (opts.caseCheck && rolled && !rolled.success) {
       action += `\n[Последствие провала] ${opts.caseCheck.failure} Продолжи расследование из этой ситуации и дай новый факт или возможность. Само указанное осложнение игра добавит отдельной репликой; если герой ищет доступную ключевую улику, дай её несмотря на провал.`;
     }
+    // У проверки, перехода и других специальных ходов итог может изменить порядок реплик.
+    const streamCaseChoice = resolveWithoutRoll && kind === "choice" && w.current !== CASE_HUB_ID;
+    const previousBeats = streamCaseChoice
+      ? ([...prior].reverse().find((turn) => turn.kind !== "lookup" && turn.kind !== "checkOffer")?.beats ?? [])
+      : [];
+    let streamedCount = 0;
     const r = await runNarratorTurn({
-      provider, model, world, worldBible: deps.worldBible, rng: deps.rng, signal: deps.signal,
+      provider, model, world, worldBible: deps.worldBible, rng: deps.rng, signal: deps.signal, onModelCall: deps.onModelCall,
+      initialReasoningEffort: arkham && rolled ? "none" : undefined,
       scene: { character: c, campaign: w, history: history(), action, questioned: rolled?.success ? w.npc?.name : undefined },
-      // Реплики идут игроку сразу — уже с подсветкой находок, которые движок примет.
-      onBeats: arkham ? undefined : (beats) => deps.emit?.({ type: "beats", beats: previewMarks(c, w, withEmotions(beats)) }),
+      onBeats: !arkham
+        ? (beats) => deps.emit?.({ type: "beats", beats: previewMarks(c, w, withEmotions(beats)) })
+        : streamCaseChoice ? (beats) => {
+          // Реплики с находками и повтором ждут итоговой проверки движком.
+          const boundary = beats.findIndex((beat) => beat.refs?.length ||
+            (beat.speaker && !speakerAllowed(beat.speaker)) ||
+            previousBeats.some((old) => old.text.trim() === beat.text.trim()));
+          const ready = boundary < 0 ? beats : beats.slice(0, boundary);
+          if (ready.length <= streamedCount) return;
+          streamedCount = ready.length;
+          const plain = ready.map(({ speaker, text, emotion }) => ({ speaker, text, emotion }));
+          deps.emit?.({ type: "beats", beats: [...records.flatMap((record) => record.beats), ...normalizeEmotions(world, plain)] });
+        } : undefined,
       onRoll: (roll) => deps.emit?.({ type: "roll", roll }),
       onSpeaker: (speaker) => {
         if (speakerAllowed(speaker.name)) deps.onSpeaker?.(speaker);
@@ -379,7 +397,9 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   /** Служебная модель для дела: оценка ответов, реконструкция. */
   const utility = async (prompt: string) => {
     const { provider, model } = deps.router.route("utility");
-    return provider.complete({ model, signal: deps.signal, maxTokens: 3000, reasoningEffort: "none", temperature: 0, messages: [{ role: "user", content: prompt }] });
+    return timedCompletion(provider, {
+      model, signal: deps.signal, maxTokens: 3000, reasoningEffort: "none", temperature: 0, messages: [{ role: "user", content: prompt }],
+    }, "utility", deps.onModelCall);
   };
 
   const needCase = () => {

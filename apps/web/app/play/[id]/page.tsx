@@ -215,7 +215,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
       if (!manualCheck && !cancelsCheck) begin();
       const pending: TurnStreamEvent[] = [];
       const apply: Parameters<typeof streamTurn>[2] = (e) => {
-        if (e.type === "beats") setLive((l) => l && (!view?.campaign.case || e.beats.length >= l.beats.length) ? { ...l, beats: e.beats } : l);
+        if (e.type === "beats") setLive((l) => l && { ...l, beats: e.beats });
         else if (e.type === "arrive") {
           // Переход по рассказу (мастер довёл героя до другого места посреди хода): без заставки — сразу новая сцена.
           setEnter((x) => (x ? (x.to === e.location ? { ...x, imageId: e.imageId } : x) : { to: e.location, name: e.name, type: e.locType, phase: "open", imageId: e.imageId }));
