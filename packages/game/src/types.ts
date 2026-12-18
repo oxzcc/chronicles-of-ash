@@ -9,6 +9,7 @@ export interface GameState {
 
 export type TurnInput =
   | { kind: "start" }
+  | { kind: "useKit"; turnNo: number }
   | { kind: "action"; text: string }
   | { kind: "confirmCheck" | "cancelCheck"; id: string }
   /** Вариант из последнего ответа мастера по номеру — проверку и СЛ сервер берёт из сохранённого варианта. */

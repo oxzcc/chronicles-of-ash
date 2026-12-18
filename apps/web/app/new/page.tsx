@@ -10,6 +10,7 @@ import {
 } from "@ash/engine";
 import { DEFAULT_WORLD, getWorld, isWorldId, WORLDS, type World } from "@ash/worlds";
 import { api, streamSse, type CreateStreamEvent } from "@/lib/client";
+import { equipmentHint, equipmentIcon } from "@/components/arkham-icons";
 
 const firstRace = (w: World) => raceKeys(w.rules)[0]!;
 const firstClass = (w: World) => classKeys(w.rules)[0]!;
@@ -33,7 +34,7 @@ export default function NewHero() {
   const [skills, setSkills] = useState<SkillName[]>([]);
   const [backstory, setBackstory] = useState("");
   const [phobia, setPhobia] = useState("");
-  const [busy, setBusy] = useState<"" | "story" | "create" | "faces">("");
+  const [busy, setBusy] = useState<"" | "create" | "faces">("");
   const [look, setLook] = useState("");
   const [faces, setFaces] = useState<{ id: string; label: string; status: string; url: string | null }[]>([]);
   const [face, setFace] = useState<string | null>(null);
@@ -90,20 +91,6 @@ export default function NewHero() {
   const pregen = (d: CharacterDraft) => {
     if (validateDraft(R, d).length === 0) void fetch("/api/campaigns/pregen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draft: d }) }).catch(() => undefined);
   };
-
-  async function writeStory() {
-    setBusy("story");
-    setError("");
-    try {
-      const text = (await api<{ text: string }>("/api/backstory", { draft })).text;
-      setBackstory(text);
-      pregen({ ...draft, backstory: text });
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy("");
-    }
-  }
 
   async function drawFaces() {
     setBusy("faces");
@@ -190,7 +177,14 @@ export default function NewHero() {
     return () => window.removeEventListener("message", receive);
   }, [router]);
   if (studio === undefined) return <main aria-busy="true" />;
-  if (studio) return <iframe ref={creator} title="Создание героя" src={studio} style={{position:"fixed",inset:0,width:"100%",height:"100%",border:0}} />;
+  const sendProfessionEquipment = () => {
+    const classes = getWorld("arkham").rules.classes;
+    const equipment = Object.fromEntries(Object.entries(classes).map(([id, profession]) => [
+      id, profession.items.map(name => ({ name, icon: equipmentIcon(name), hint: equipmentHint(name) })),
+    ]));
+    creator.current?.contentWindow?.postMessage({ type: "profession-equipment", equipment }, location.origin);
+  };
+  if (studio) return <iframe ref={creator} onLoad={sendProfessionEquipment} title="Создание героя" src={studio} style={{position:"fixed",inset:0,width:"100%",height:"100%",border:0}} />;
   return (
     <main className="wrap new-hero">
       <button type="button" className="btn ghost" disabled={!!busy} onClick={() => router.push("/")}>← Назад</button>
@@ -348,13 +342,8 @@ export default function NewHero() {
           maxLength={1200}
           rows={4}
           style={{ width: "100%" }}
-          placeholder="Кем был герой до того, как всё началось? Можно оставить пустым или попросить мастера."
+          placeholder="Кем был герой до того, как всё началось? Можно оставить пустым."
         />
-        <div className="row" style={{ marginTop: 8 }}>
-          <button className="btn ghost small" onClick={writeStory} disabled={!!busy}>
-            {busy === "story" ? "Мастер пишет…" : backstory ? "Переписать с учётом заметок" : "Придумать предысторию"}
-          </button>
-        </div>
       </div>
 
       <div className="section card">

@@ -15,6 +15,9 @@ function parseInput(body: any): TurnInput {
     case "rest":
     case "leave":
       return { kind: body.kind };
+    case "useKit":
+      if (!Number.isSafeInteger(body.turnNo)) throw new GameError("Обнови сцену.");
+      return { kind: "useKit", turnNo: body.turnNo };
     case "action":
       return { kind: "action", text: String(body.text ?? "") };
     case "confirmCheck":
@@ -65,7 +68,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const c = await loadCampaign(db, userId, id);
       const world = worldOf(c.state.character);
       const previousCheck = c.state.campaign.case?.pendingCheck?.id ?? null;
-      if (input.kind === "choice" && input.turnNo !== undefined && input.turnNo !== c.turnNo) {
+      if ((input.kind === "choice" || input.kind === "useKit") && input.turnNo !== undefined && input.turnNo !== c.turnNo) {
         throw new GameError("Этот вариант уже неактуален. Обнови страницу.", 409);
       }
       const rollKey = input.kind === "choice" ? `choice:${input.index}`

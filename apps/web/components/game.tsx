@@ -129,6 +129,12 @@ function ChoicePaper() {
   return <svg fill="none" className="original-art HoverArt" viewBox="490 712 941 72" preserveAspectRatio="none" aria-hidden="true"><use href="#choice-highlight" /></svg>;
 }
 
+function equipmentTag(name: string) {
+  if (name === "Электрический фонарик") return "ФОНАРИК";
+  if (name === "Фотоаппарат со вспышкой") return "ФОТОАППАРАТ";
+  return name.toLocaleUpperCase("ru");
+}
+
 export function Suggestions({ items, c, disabled, onPick, onLeave, material = false }: { onLeave?: () => void; items: Suggestion[]; c: Character; disabled: boolean; onPick: (index: number) => void; material?: boolean }) {
   return (
     <div className={`suggestions ${material ? "quick-actions" : ""}`}>
@@ -137,6 +143,7 @@ export function Suggestions({ items, c, disabled, onPick, onLeave, material = fa
         <button key={i} className={material ? `texture-button ${s.check ? "primary" : ""}` : undefined} disabled={disabled} onClick={() => onPick(i)}>
           {material && <ChoicePaper />}
           {s.present && <span className="check-tag present">Предъявить</span>}
+          {s.equipment && <span className="check-tag">[{equipmentTag(s.equipment)}]</span>}
           {s.check && (
             <span className="check-tag">
               {s.check.raisedStakes ? "Повышенная ставка" : material ? `[${s.check.skill}]` : `${s.check.skill} · СЛ ${s.check.dc}`}
@@ -168,7 +175,7 @@ export function CheckDialog({ s, c, onRoll, onCancel }: { s: Suggestion & { chec
           <header className="check-header">
             <span className="eyebrow">Проверка навыка</span>
             <Dialog.Title>{s.check.skill}</Dialog.Title>
-            <Dialog.Description><span className="skill-prefix">[{s.check.skill}] </span>{s.text}</Dialog.Description>
+            <Dialog.Description><span className="skill-prefix">{s.equipment ? `[${equipmentTag(s.equipment)}] ` : ""}[{s.check.skill}] </span>{s.text}</Dialog.Description>
             <span className="skill-attribute">Проверка на {o.stat}</span>
           </header>
           <div className="check-body">

@@ -13,13 +13,31 @@ screenEl.querySelectorAll('.talent').forEach((el,i)=>{
 const fears=['Темнота','Замкнутые пространства','Высота','Глубокая вода','Кровь','Насекомые','Мертвецы','Толпа']
 const cost=[0,1,2,3,4,5,7,9]
 const genders=[0,1,0,1,0,1]
-const alternatePortraits=['assets/0f.png','assets/1m.png','assets/2f.png','assets/3m.png','assets/4f.png','assets/5m.png']
+const alternatePortraits=['assets/0f.webp','assets/1m.webp','assets/2f.webp','assets/3m.webp','assets/4f.webp','assets/5m.webp']
 const portraits=genders.map((g,i)=>{
  const card=$('.portrait.c'+i).getAttribute('xlink:href')
  return g?[alternatePortraits[i],card]:[card,alternatePortraits[i]]
 })
 let options=[], portraitRun=0
 let profession,gender,base,chosen,fear,variant,fade
+function renderStarterItems(list,items){
+ list.replaceChildren(...items.map(({name,icon,hint})=>{
+  const item=document.createElement('li')
+  if(hint){
+   item.tabIndex=0
+   item.addEventListener("focus",()=>activate(item.closest("section")))
+   explain(item,hint,screenEl,$("#professionTip"))
+  }
+  if(icon){
+   const img=document.createElement('img')
+   img.src=icon
+   img.alt=name
+   item.append(img)
+  }
+  if(!icon)item.append(name)
+  return item
+ }))
+}
 const explanations={
  Интеллект:'Помогает сопоставлять улики, разгадывать загадки и вспоминать факты.',
  Мудрость:'Помогает замечать опасность и понимать намерения людей.',
@@ -43,33 +61,33 @@ const explanations={
  Обман:'Помогает выдать выдумку за правду или скрыть свои намерения.',
  Запугивание:'Помогает добиться ответа или уступки с помощью угроз.'
 }
-const tip=$('#helpTip')
+const tips=Array.from(document.querySelectorAll(".help-tip"))
 let tipTimer
 function hideTip(){
  clearTimeout(tipTimer)
- tip.classList.remove('visible')
+ tips.forEach(tip=>tip.classList.remove('visible'))
 }
-function explain(el,name){
- const text=explanations[name]
+function explain(el,text,surface=stage,tip=$('#helpTip')){
  el.setAttribute('aria-description',text)
- el.addEventListener('pointerenter',e=>{
-  if(e.pointerType==='touch')return
+ function schedule(){
   hideTip()
   tipTimer=setTimeout(()=>{
-   if(!el.matches(':hover')||stage.inert||stage.hidden)return
+   if(!el.matches(':hover,:focus-visible')||surface.inert||surface.hidden)return
    tip.textContent=text
-   const box=el.getBoundingClientRect(), bounds=stage.getBoundingClientRect()
-   const scale=bounds.width/stage.offsetWidth
-   const gap=12, rim=2 // The SVG border extends beyond the text box.
+   const box=el.getBoundingClientRect(), bounds=surface.getBoundingClientRect()
+   const scale=bounds.width/surface.offsetWidth
+   const gap=12, rim=2
+   const left=(box.left-bounds.left)/scale+rim
    const below=(box.bottom-bounds.top)/scale+gap
    const above=(box.top-bounds.top)/scale-gap-tip.offsetHeight
-   tip.style.left=((box.left-bounds.left)/scale+rim)+'px'
-   tip.style.top=(below+tip.offsetHeight+rim<=stage.clientHeight?below:above)+'px'
+   tip.style.left=Math.max(rim,Math.min(left,surface.clientWidth-tip.offsetWidth-rim))+'px'
+   tip.style.top=(below+tip.offsetHeight+rim<=surface.clientHeight?below:Math.max(above,rim))+'px'
    tip.classList.add('visible')
   },600)
- })
- el.addEventListener('pointerleave',hideTip)
- el.addEventListener('pointerdown',hideTip)
+ }
+ el.addEventListener('pointerenter',e=>{if(e.pointerType!=='touch')schedule()})
+ el.addEventListener('focus',schedule)
+ for(const event of ['pointerleave','pointerdown','blur'])el.addEventListener(event,hideTip)
 }
 sheet.addEventListener('scroll',hideTip)
 window.addEventListener('blur',hideTip)
@@ -114,9 +132,9 @@ function select(parent,test){
  Array.from($(parent).children).forEach((el,i)=>el.setAttribute('aria-pressed',test(i)))
 }
 function ready(){
- $('footer').hidden=!(nickname.value.trim() && bio.value.trim() && chosen.size===2 && fear)
+ $('footer').hidden=!(nickname.value.trim() && chosen.size===2 && fear)
 }
-nickname.oninput=bio.oninput=ready
+nickname.oninput=ready
 function counters(){
  const left=27-base.reduce((sum,n)=>sum+cost[n-8],0)
  $('#points').textContent='Свободно очков: '+left
@@ -134,7 +152,7 @@ attributes.forEach((name,i)=>{
  const cell=document.createElement('div')
  cell.innerHTML=name+'<div><button aria-label="Уменьшить '+name+'"></button><b><span></span></b><button aria-label="Увеличить '+name+'"></button></div>'
  cell.querySelectorAll('button').forEach((button,j)=>button.onclick=()=>{base[i]+=j?1:-1;counters()})
- explain(cell,name)
+ explain(cell,explanations[name])
  $('#stats').append(cell)
 })
 function showPortrait(index,instant=false){
@@ -144,7 +162,8 @@ function showPortrait(index,instant=false){
 
  clearTimeout(fade)
  function swap(){
-  hero.src=options[index-1]?.url || portraits[profession][gender]
+  const src=new URL(options[index-1]?.url || portraits[profession][gender],document.baseURI).href
+  if(hero.src!==src)hero.src=src
   hero.style.transform='translateX(-50%)'
   hero.classList.toggle('alt',index!==0)
   hero.style.opacity=1
@@ -194,12 +213,6 @@ $('#generate').onclick=async()=>{
   }
   if(run===portraitRun)throw Error('Портреты пока не готовы')
  }catch(e){if(run===portraitRun){notify(e.message);panel('entry')}}
-}
-$('#story').onclick=async e=>{
- const button=e.currentTarget,cls=profession
- button.disabled=true
- try{const result=await request('/api/backstory',{draft:draft()});if(cls===profession){bio.value=result.text;ready()}}
- catch(err){notify(err.message)}finally{button.disabled=false}
 }
 fears.forEach((label,i)=>chip('#fears',label,()=>{
  fear=label;select('#fears',j=>i===j);ready()
@@ -292,7 +305,6 @@ function route(){
  setBackState(stage.hidden,move)
  document.title=stage.hidden?'Выберите профессию':'Создайте персонажа'
  if(stage.hidden){activate(null);return}
- layout()
  $('#job').textContent=names[profession]
  nickname.value=bio.value=$('#description').value=''
  gender=genders[profession];chosen=new Set();fear=null;base=attributes.map(()=>12)
@@ -319,7 +331,7 @@ function route(){
   const tag=document.createElement('span')
   tag.textContent=short[skills[name]]
   button.append(tag)
-  explain(button,name)
+  explain(button,explanations[name])
   if(name===fixed){
    button.className='fixed'
    button.setAttribute('aria-label',name+' — навык профессии')
@@ -337,6 +349,16 @@ $('#finish').onclick=()=>{
 }
 window.addEventListener('message',e=>{
  if(e.origin!==location.origin||e.source!==parent)return
+ if(e.data?.type==='profession-equipment'){
+  const professionEquipment=e.data.equipment
+  screenEl.querySelectorAll('.starter-items').forEach((list,i)=>{
+   const items=professionEquipment[ids[i]]??[]
+   renderStarterItems(list,items)
+   screenEl.querySelectorAll('.equipment-frame.c'+i).forEach((frame,index)=>{
+    frame.classList.toggle('unused',index>=items.length)
+   })
+  })
+ }
  if(e.data?.type==='progress')$('#progressFill').setAttribute('width',432*Math.max(0,Math.min(1,e.data.value)))
  if(e.data?.type==='error'){caseRun?.abort();dialog.close();notify(e.data.message)}
 })
@@ -377,18 +399,26 @@ async function startCase(){
  if(!still)Array.from(scenes.children).forEach((el,i)=>el.animate([{opacity:0},{opacity:1}],{duration:1500,delay:(i+1)*9000,fill:'forwards'}))
 }
 window.onhashchange=route
+layout()
 route()
+// Both screens reuse these URLs. Decode the art before the curtain reveals the cards.
+const transitionArt=[...new Set([
+ ...Array.from(screenEl.querySelectorAll('image'),image=>image.getAttribute('xlink:href')),
+ ...['stage.jpg','counter.webp','back.webp','finish.webp','take.svg','field.svg','prompt.svg','look-title.svg','stripes.svg'].map(name=>'assets/'+name)
+])].map(src=>{
+ const image=new Image()
+ image.src=src
+ return image
+})
+const transitionArtReady=Promise.allSettled([
+ ...transitionArt.map(image=>image.decode()),
+ document.fonts.load('500 20px book'),
+ document.fonts.load('48px sc'),
+])
 async function revealCards(){
  const curtain=$('#curtain')
  if(!stage.hidden){curtain.remove();return}
- // Keep the SVG behind one opaque layer while the browser parses and paints it.
- const images=[...screenEl.querySelectorAll('image')]
- for(const src of ['assets/back.svg','assets/take.svg']){
-  const image=new Image()
-  image.src=src
-  images.push(image)
- }
- await Promise.allSettled(images.map(image=>image.decode()))
+ await transitionArtReady
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))
  if(stage.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches &&
     new URLSearchParams(location.search).get('motion')!=='off'){

@@ -252,7 +252,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         begin();
         pending.splice(0).forEach(apply);
       };
-      const request = input.kind === "choice" ? { ...input, turnNo: view?.turnNo } : input;
+      const request = input.kind === "choice" || input.kind === "useKit" ? { ...input, turnNo: view?.turnNo } : input;
       if (input.kind === "travel") {
         const url = view?.scene.illustrations?.[input.to];
         if (url) {
@@ -813,7 +813,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           />
         </Drawer>
       )}
-      {w.case && <Profile open={panel === "hero"} c={c} portrait={heroFace} cost={view.costUsd} turns={view.turnNo} close={() => setPanel(null)} />}
+      {w.case && <Profile open={panel === "hero"} c={c} portrait={heroFace} cost={view.costUsd} turns={view.turnNo} useKit={() => send({ kind: "useKit", turnNo: view.turnNo }, "Использую аптечку")} kitBlocked={busy || !!horrorActive || !!pendingCheck || !!w.case.result} close={() => setPanel(null)} />}
       {panel === "hero" && !w.case && (
         <Drawer title="Герой" onClose={() => setPanel(null)}>
           {scene?.hero?.url && <img className="vn-sheet-portrait" src={scene.hero.url} alt={c.name} />}

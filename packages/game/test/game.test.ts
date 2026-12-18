@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { CASE_HUB_ID, mulberry32, neighbors, publicCampaign, sameName, startCombat, type CharacterDraft } from "@ash/engine";
+import { CASE_HUB_ID, createCharacter, mulberry32, neighbors, publicCampaign, sameName, startCombat, type CharacterDraft } from "@ash/engine";
 import { getWorld } from "@ash/worlds";
 import { createRouter, type CompletionRequest, type CompletionResult, type LlmProvider } from "@ash/llm";
 import { createDb, images, npcs } from "@ash/db";
@@ -192,8 +192,9 @@ describe("мир Аркхэма", () => {
       discovery: clue.id, push,
     };
     const setup = await playTurn(deps({ router: scriptedRouter([{ suggestions: [firstOption] }]) }), g, [], { kind: "start" });
-    expect(publicSuggestions(setup.records[0]!.suggestions, true)[0]?.check).not.toHaveProperty("caseCheck");
-    const first = await playTurn(deps({ rng: () => 0, router: scriptedRouter([{ suggestions: ["Ищу другой адрес"] }]) }), g, setup.records, { kind: "choice", index: 0 });
+    const firstIndex = setup.records[0]!.suggestions.findIndex((option) => option.text === firstOption.text);
+    expect(publicSuggestions(setup.records[0]!.suggestions, true)[firstIndex]?.check).not.toHaveProperty("caseCheck");
+    const first = await playTurn(deps({ rng: () => 0, router: scriptedRouter([{ suggestions: ["Ищу другой адрес"] }]) }), g, setup.records, { kind: "choice", index: firstIndex });
     expect(first.records[0]!.rolls[0]?.success).toBe(false);
     expect(clue.found).toBe(true);
     const options = publicSuggestions(first.records[0]!.suggestions, true);
@@ -564,6 +565,74 @@ describe("ход", () => {
   });
 });
 
+it("обычное дело предлагает только имеющееся снаряжение и оставляет осмотр без него", async () => {
+  const rules = getWorld("arkham").rules;
+  const state = await newGame({
+    router: fakeRouter(), tier: "free", rng: mulberry32(1), seed: "equipment-suggestions",
+    draft: { world: "arkham", cls: "professor", race: "human", gender: "f", name: "Агнес", phobia: "Темнота",
+      base: { ...rules.recommended.professor! }, skills: ["Внимательность", "Обман"] },
+  });
+  const key = state.campaign.case!.clues.find((clue) => clue.key)!;
+  state.campaign.current = key.at;
+  const response = {
+    suggestions: [
+      { text: "Проверить оттиск через лупу", equipment: "Лупа" },
+      { text: "Подсветить оттиск фонариком", equipment: "Электрический фонарик" },
+    ],
+  };
+  const run = deps({ router: scriptedRouter([response, {}]) });
+  const action = { kind: "action", text: "Смотрю, что можно проверить" } as const;
+  const offered = await playTurn(run, state, [], action);
+  const options = offered.records[0]!.suggestions;
+  expect(options.map((option) => option.equipment)).toEqual([undefined, "Лупа"]);
+  const withItem = structuredClone(state);
+  await playTurn(run, withItem, offered.records, { kind: "choice", index: 1 });
+  expect(withItem.character.items).toContain("Лупа");
+  state.character.items = state.character.items.filter((item) => item !== "Лупа");
+  await expect(playTurn(run, state, offered.records, { kind: "choice", index: 1 })).rejects.toThrow(/предмета/);
+  await playTurn(run, state, offered.records, { kind: "choice", index: 0 });
+  expect(key.found).toBe(true);
+  const place = withItem.campaign.locations.find((location) => location.id === key.at)!;
+  place.desc = "На столе лежит записка с бледным штампом.";
+  const fallback = await playTurn(deps({ router: scriptedRouter([{}]) }), withItem, [], action);
+  expect(fallback.records[0]?.suggestions.some((option) => option.equipment === "Лупа")).toBe(true);
+});
+
+it.each([
+  ["detective", "Электрический фонарик", "темнота в проходе", "investigate"],
+  ["journalist", "Редакционное удостоверение", "доверие свидетеля", "talk"],
+  ["professor", "Лупа", "неразборчивый оттиск", "investigate"],
+  ["doctor", "Докторский саквояж", "осмотр раны", "technical"],
+  ["veteran", "Армейский нож", "тугая обвязка", "technical"],
+  ["occultist", "Мел и свечи", "смещение символа", "investigate"],
+] as const)("%s: снаряжение снижает сложность, улика доступна без него", async (cls, item, obstacle, approach) => {
+  const rules = getWorld("arkham").rules;
+  const state = await newGame({
+    router: fakeRouter(), tier: "free", rng: mulberry32(1), seed: "professional-risk-" + cls,
+    draft: { world: "arkham", race: "human", gender: "f", name: "Агнес", phobia: "Темнота", cls,
+      base: rules.recommended[cls]!, skills: ["Внимательность", "Обман"] },
+  });
+  const key = state.campaign.case!.clues.find((clue) => clue.key)!;
+  state.campaign.current = key.at;
+  const base = { text: "Проверить, что произошло", kind: "risk", skill: "Внимательность", dc: 13, obstacle, approach,
+    stake: "Потеряешь время при неудаче.", failure: "Осмотр затянулся, но можно продолжать.", discovery: key.id };
+  const offered = await playTurn(deps({ router: scriptedRouter([{ suggestions: [base] }]) }), state, [], { kind: "action", text: "Подхожу ближе" });
+  const options = offered.records.at(-1)!.suggestions;
+  const ordinary = options.findIndex((option) => option.text === base.text);
+  const assisted = options.findIndex((option) => option.equipment === item);
+  const safe = options.findIndex((option) => !option.equipment && !option.check);
+  expect(options[ordinary]?.check?.dc).toBe(13);
+  expect(options[assisted]?.check?.dc).toBe(11);
+  expect(safe).toBeGreaterThanOrEqual(0);
+  for (const index of [ordinary, assisted, safe]) {
+    const branch = structuredClone(state);
+    if (index !== assisted) branch.character.items = branch.character.items.filter((name) => name !== item);
+    const resolved = await playTurn(deps({ router: scriptedRouter([{}]), rng: () => 0 }), branch, offered.records, { kind: "choice", index });
+    expect(resolved.state.campaign.case!.clues.find((clue) => clue.id === key.id)?.found).toBe(true);
+    if (index === assisted) expect(resolved.state.character.items).toContain(item);
+  }
+});
+
 describe("сущности в штатной генерации дел", () => {
   it.each(["last-lantern", "borrowed-reflection"] as const)("%s: адрес проверяется после двух независимых улик", async (entity) => {
     const arkham = getWorld("arkham");
@@ -628,6 +697,34 @@ describe("сущности в штатной генерации дел", () => {
     expect(contact.beats[0]?.illustration).toBeUndefined();
     expect(contact.beats[1]?.illustration).toBe(ARKHAM_CONTROL_CASES[entity].illustration);
     expect(contact.suggestions[0]?.text).toBe(ARKHAM_CONTROL_CASES[entity].prepared.choice);
+    const professions = [
+      ["detective", "Электрический фонарик"], ["journalist", "Фотоаппарат со вспышкой"],
+      ["professor", "Лупа"], ["doctor", "Докторский саквояж"],
+      ["veteran", "Армейский нож"], ["occultist", "Мел и свечи"],
+    ] as const;
+    for (const [cls, item] of professions) {
+      const branch = structuredClone(state);
+      branch.character = createCharacter(arkham.rules, {
+        world: "arkham", name: "Агнес", gender: "f", race: "human", cls,
+        base: arkham.rules.recommended[cls]!, skills: ["Обман", "Внимательность"], phobia: ARKHAM_CONTROL_CASES[entity].phobia,
+      }, mulberry32(1));
+      // Отступление и повторный вход пересобирают список вариантов для нового героя.
+      const retreatIndex = contact.suggestions.findIndex((option) => option.text === "Отступить на улицу");
+      const retreat = await playTurn(turnDeps, branch, prior, { kind: "choice", index: retreatIndex });
+      const arrival = await playTurn(turnDeps, retreat.state, [...prior, ...retreat.records], { kind: "travel", to: site });
+      const options = arrival.records.at(-1)!.suggestions;
+      const assisted = options.findIndex((option) => option.equipment === item);
+      const ordinary = options.findIndex((option) => option.check && !option.equipment);
+      expect(assisted).toBeGreaterThanOrEqual(0);
+      for (const [index, loss] of [[assisted, -1], [ordinary, -2]] as const) {
+        const copy = structuredClone(arrival.state);
+        if (index === ordinary) copy.character.items = copy.character.items.filter((name) => name !== item);
+        const outcome = await playTurn(turnDeps, copy, [...prior, ...retreat.records, ...arrival.records], { kind: "choice", index });
+        expect(outcome.records.at(-1)?.applied?.sanity).toBe(loss);
+        expect(outcome.state.campaign.case!.clues.find((clue) => clue.id === finalClue)?.found).toBe(true);
+        if (index === assisted) expect(outcome.state.character.items).toContain(item);
+      }
+    }
     await expect(step({ kind: "action", text: "Нападаю" })).rejects.toThrow(/выбери/);
     const result = await step({ kind: "choice", index: entity === "last-lantern" ? 0 : 1 });
     expect(state.campaign.combat).toBeNull();
@@ -635,6 +732,33 @@ describe("сущности в штатной генерации дел", () => {
     expect(state.campaign.case?.clues.find((item) => item.id === finalClue)?.found).toBe(true);
     expect(state.campaign.case?.questions[2]?.evidence).toEqual([...leads, finalClue]);
   });
+});
+
+it.each([
+  ["journalist", "borrowed-reflection", "L1", "Редакционное удостоверение", "Представиться журналистом"],
+  ["professor", "borrowed-reflection", "L1", "Лупа", "Рассмотреть штамп через лупу"],
+  ["doctor", "last-lantern", "L4", "Докторский саквояж", "Предложить осмотреть сторожа"],
+  ["veteran", "last-lantern", "L1", "Армейский нож", "Перерезать бечёвку на пачке ведомостей"],
+  ["occultist", "borrowed-reflection", "L2", "Мел и свечи", "Мелом отметить положение рамы на выкройке"],
+] as const)("снаряжение профессии %s открывает свой подход", async (cls, controlCase, to, item, action) => {
+  const rules = getWorld("arkham").rules;
+  const state = await newGame({
+    router: fakeRouter(), tier: "free", rng: mulberry32(1), seed: cls, controlCase,
+    draft: { world: "arkham", cls, name: "Агнес", race: "human", gender: "f", phobia: "Темнота",
+      base: { ...rules.recommended[cls]! }, skills: ["Обман", "Внимательность"] },
+  });
+  expect(state.character.items).toContain(item);
+  expect(state.character.items).not.toContain("Удостоверение читателя");
+  await playTurn(deps(), state, [], { kind: "start" });
+  await playTurn(deps(), state, [], { kind: "leave" });
+  const arrived = await playTurn(deps(), state, [], { kind: "travel", to });
+  const options = arrived.records[0]!.suggestions;
+  const index = options.findIndex(({ text }) => text === action);
+  expect(index).toBeGreaterThanOrEqual(0);
+  if (to !== "L4") expect(options[0]?.text).toBe("Осмотреть документы");
+  await playTurn(deps(), state, arrived.records, { kind: "choice", index });
+  expect(state.character.items).toContain(item);
+  if (to !== "L4") expect(state.campaign.case!.clues.find(({ at }) => at === to)?.found).toBe(true);
 });
 
 describe("контрольные сцены мистического ужаса", () => {
@@ -730,6 +854,63 @@ describe.skipIf(!url)("база", () => {
     await saveTurn(db, c2, r2.state, r2.records);
     expect((await campaignTurns(db, id)).at(-1)!.effects.map((e) => e.kind)).toEqual(["gold", "item"]);
     await expect(loadCampaign(db, crypto.randomUUID(), id)).rejects.toThrow(/не найдена/);
+  });
+
+  it("снаряжение: выдача, предъявление, расход и встреча с фонариком и без него", async () => {
+    const uid = crypto.randomUUID();
+    await ensureUser(db, uid);
+    const arkham = getWorld("arkham");
+    const state = await newGame({
+      router: fakeRouter(), tier: "free", rng: mulberry32(1), seed: "equipment", controlCase: "borrowed-reflection",
+      draft: { world: "arkham", name: "Агнес", gender: "f", race: "human", cls: "detective",
+        phobia: "Замкнутые пространства", base: { ...arkham.rules.recommended.detective! }, skills: ["Обман", "Внимательность"] },
+    });
+    expect(state.character.items).toContain("Электрический фонарик");
+    expect(state.character.items).not.toContain("Удостоверение читателя");
+    state.character.hp -= 3;
+    const id = await createCampaign(db, uid, state);
+    const step = async (campaignId: string, input: Parameters<typeof playTurn>[3]) => {
+      const loaded = await loadCampaign(db, uid, campaignId);
+      const result = await playTurn(deps({ rng: () => 0 }), loaded.state, loaded.recent, input);
+      await saveTurn(db, loaded, result.state, result.records);
+      return loadCampaign(db, uid, campaignId);
+    };
+    await step(id, { kind: "start" });
+    const issued = await step(id, { kind: "choice", index: 0 });
+    expect(issued.state.character.items).toContain("Удостоверение читателя");
+    expect(issued.state.character.items.filter((item) => item === "Электрический фонарик")).toHaveLength(1);
+    await expect(step(id, { kind: "choice", index: 0 })).rejects.toThrow();
+    const healed = await step(id, { kind: "useKit", turnNo: issued.turnNo });
+    expect(healed.state.character.hp).toBe(state.character.hpMax);
+    expect(healed.state.character.items).not.toContain("Аптечка");
+    await expect(step(id, { kind: "useKit", turnNo: healed.turnNo })).rejects.toThrow();
+    await step(id, { kind: "leave" });
+    await step(id, { kind: "travel", to: "L1" });
+    const shown = await step(id, { kind: "choice", index: 1 });
+    expect(shown.state.campaign.case!.clues[0]!.found).toBe(true);
+    expect(shown.state.character.items).toContain("Удостоверение читателя");
+    await step(id, { kind: "leave" });
+    await step(id, { kind: "travel", to: "L2" });
+    await step(id, { kind: "choice", index: 0 });
+    await step(id, { kind: "leave" });
+    const ready = await step(id, { kind: "lookup", query: "Восточный читальный зал 4" });
+    const without = structuredClone(ready.state);
+    without.character.items = without.character.items.filter((name) => name !== "Электрический фонарик");
+    const unlitId = await createCampaign(db, uid, { ...state, ...without });
+    const lit = await step(id, { kind: "travel", to: "L3" });
+    const unlit = await step(unlitId, { kind: "travel", to: "L3" });
+    const torch = lit.recent.at(-1)!.suggestions.findIndex((choice) => /фонариком/.test(choice.text));
+    expect(torch).toBeGreaterThan(-1);
+    expect(unlit.recent.at(-1)!.suggestions.some((choice) => /фонариком/.test(choice.text))).toBe(false);
+    const safe = await step(id, { kind: "choice", index: torch });
+    const risky = await step(unlitId, { kind: "choice", index: 1 });
+    expect(safe.state.campaign.case!.sanityLost).toBe(1);
+    expect(risky.state.campaign.case!.sanityLost).toBe(2);
+    expect(safe.state.character.items).toContain("Электрический фонарик");
+    for (const result of [safe, risky]) {
+      expect(result.state.campaign.combat).toBeNull();
+      expect(result.state.campaign.case!.clues[2]!.found).toBe(true);
+    }
   });
 
   it("сохраняет иллюстрацию и варианты сценарной встречи без ответа модели", async () => {

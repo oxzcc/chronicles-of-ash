@@ -6,6 +6,7 @@ import { useState, useRef, useLayoutEffect } from "react";
 import { attitudeWord, locationById, sameName, type PublicCampaign } from "@ash/engine";
 import { Book0, Book1, Book2, Book3 } from "./novel-art";
 import { CaseResultView } from "./case";
+import { clueIcon } from "./arkham-icons";
 
 export type DossierTab = "clues" | "testimony" | "people" | "places";
 
@@ -187,6 +188,7 @@ export function ArkhamDossier({
                     <div className="evidence-list">
                       {c.clues.map(clue => (
                         <article key={clue.id} data-selected={clue.id === selectedClue}>
+                          <img className="evidence-icon" src={clueIcon(clue)} width={56} height={56} alt="" />
                           <span>{clue.requires ? "Реконструкция" : placeName(w, clue.at)}</span>
                           <p><strong>{clue.title || "Запись в досье"}</strong>. {clue.text}</p>
                           {w.npc && !clue.requires && !c.result && (

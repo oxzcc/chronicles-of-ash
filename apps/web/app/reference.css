@@ -3,6 +3,8 @@
 @font-face{font-family:Novel;src:url('/assets/novel/creator/assets/CormorantGaramond-Italic.ttf');font-style:italic;font-weight:300 700}
 .original-art,.meter-label,.skill-prefix,.skill-attribute,.skill-parts{display:none}
 .evidence-list article{color:#25211c;padding:20px;border-bottom:1px solid #463e3266;font:500 22px/1.22 Novel}
+.evidence-list article>.evidence-icon{float:left;margin:0 12px 4px 0;object-fit:contain}
+.evidence-list article{display:flow-root}
 .evidence-list article>span{font:700 16px NovelSC}
 .evidence-list article p{margin:9px 0}
 .evidence-list button{background:transparent;border:1px solid #2f5b4d;padding:6px 14px;color:#18392f}
@@ -242,10 +244,10 @@ html.still .original-art *,html.reduce-motion .original-art *{animation:none!imp
  .novel-profile .profile-skills small{margin-left:8px}
  .novel-profile .profile-items :is(h3:nth-of-type(2),p,small){display:none}
  .novel-profile .profile-slots>span{position:relative;color:white;overflow-wrap:anywhere;padding:6px;background:none}
- .novel-profile .profile-slots>span>svg{display:block;position:absolute}
- .novel-profile .profile-slots>span>svg+span{opacity:0}
+ .novel-profile .profile-slots>span>:is(svg,.equipment-icon){display:block;position:absolute}
+ .novel-profile .profile-slots>span>:is(svg,.equipment-icon)+span{opacity:0}
  .novel-profile .profile-slots>span:is(:hover,:focus-visible)>span{opacity:1}
- .novel-profile .profile-slots>span:is(:hover,:focus-visible)>svg{opacity:.16}
+ .novel-profile .profile-slots>span:is(:hover,:focus-visible)>:is(svg,.equipment-icon){opacity:.16}
  .novel-profile .meter-label{left:20px}
  .novel-profile .novel-x{clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);transition:background .18s}
  .novel-profile .novel-x:hover{background:radial-gradient(ellipse,#83d5ab38,transparent 68%)}
@@ -356,3 +358,17 @@ html.still :is(.case-roll,.roll-light,.roll-shade),html.still :is(.case-roll,.ro
 .case-roll:not(:has(.attribute)) .roll-bonus,.case-roll:not(:has(.training)) .roll-bonus{left:880px}
 .case-roll:not(:has(.training)) .BadgeArt>path:nth-of-type(-n+3){translate:68px 0}
 .case-roll:not(:has(.attribute)) .BadgeArt>path:nth-of-type(n+4){translate:-54px 0}
+
+.profile-slots .equipment-icon{object-fit:contain;max-width:100%}
+
+.profile-item-tooltip{
+ position:absolute;z-index:4;pointer-events:none;opacity:0;transition:opacity .12s;
+ width:min(296px,calc(100% - 8px));padding:8px 12px;text-align:left;font:500 18px/22px Novel;
+ color:white;filter:drop-shadow(0 0 8px #0f131199)
+}
+.profile-item-tooltip::before{
+ content:"";position:absolute;inset:-2px;z-index:-1;border:20px solid transparent;
+ border-image:url(/assets/novel/creator/assets/tooltip.svg) 20 fill stretch
+}
+.profile-item-tooltip.visible{opacity:1;transition-duration:.18s}
+@media(prefers-reduced-motion:reduce){.profile-item-tooltip{transition:none}}

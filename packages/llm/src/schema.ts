@@ -179,6 +179,7 @@ export interface Suggestion {
   check?: { skill: string; dc: number; stake?: string; edge?: CaseCheck["edge"]; raisedStakes?: true; caseCheck?: CaseCheck };
   /** Дело: вариант предъявляет найденную улику (её id). Игра оставляет его, только если улика найдена. */
   present?: string;
+  equipment?: string;
 }
 
 const suggestionSchema = (rules: Ruleset) => z.union([
@@ -194,7 +195,8 @@ const suggestionSchema = (rules: Ruleset) => z.union([
       const check = caseCheck
         ? { skill: caseCheck.skill, dc: caseCheck.dc, stake: caseCheck.stake, edge: caseCheck.edge, caseCheck }
         : skill ? { skill, dc } : undefined;
-      return { text: s.text, ...(check ? { check } : {}), ...(present ? { present } : {}) };
+      const equipment = rules.id === "arkham" && typeof s.equipment === "string" ? s.equipment.trim().slice(0, 60) : "";
+      return { text: s.text, ...(check ? { check } : {}), ...(present ? { present } : {}), ...(equipment ? { equipment } : {}) };
     }),
 ]);
 

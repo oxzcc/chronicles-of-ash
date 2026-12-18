@@ -1,4 +1,4 @@
-import { locationTypeKeys, startLocationTypes, sheetText, type Character, type CharacterDraft } from "@ash/engine";
+import { locationTypeKeys, startLocationTypes, sheetText, type Character } from "@ash/engine";
 import type { World } from "@ash/worlds";
 import type { HistoryEntry } from "./gm";
 
@@ -14,12 +14,6 @@ export function questPrompt(world: World, c: Character, locationCount = 8): stri
 Верни строго один JSON без пояснений:
 {"questTitle":"короткое название квеста","hook":"2–3 предложения: что случилось и почему герой взялся за дело","objectives":["цель 1","цель 2","цель 3"],"locations":[{"name":"Название","type":"${locationTypeKeys(R).join("|")}","desc":"одно атмосферное предложение"}],"target":${locationCount - 1}}
 Описания коротко: hook до 60 слов, цель до 15 слов, desc локации до 15 слов. Ровно ${locationCount} локаций: первая — стартовая (${starts}), локация с индексом target — место финала. Названия звучные и разные, типы разнообразные.`;
-}
-
-export function backstoryPrompt(world: World, d: CharacterDraft): string {
-  const R = world.rules;
-  const skills = [...(R.classes[d.cls]?.skills ?? []), ...d.skills].join(", ");
-  return `Напиши по-русски предысторию героя ${world.genre} в 3–4 предложениях, от третьего лица, без заголовков и кавычек. Герой: ${d.name || "безымянный"}, ${d.gender === "f" ? "женщина" : "мужчина"}, ${R.races[d.race]?.name ?? d.race}, ${R.classes[d.cls]?.name ?? d.cls}. Владеет: ${skills}. ${d.backstory ? `Учти заметки игрока: ${d.backstory}` : ""} Дай одну тайну или незавершённое дело, которое тянет его в дорогу.`;
 }
 
 export function chroniclePrompt(previous: string, entries: HistoryEntry[]): string {

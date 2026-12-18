@@ -104,6 +104,7 @@ export interface CaseState {
   limit: number;
   /** Сколько рассудка герой потерял в этом деле (срывы тоже на счету). */
   sanityLost: number;
+  archiveCredentialIssued?: true;
   horror?: {
     control?: string;
     stage: "approach" | "contact" | "resolved";

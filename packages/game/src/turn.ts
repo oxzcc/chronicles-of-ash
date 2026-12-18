@@ -16,6 +16,7 @@ import { toHistory, type Recordish } from "./history";
 import { previewMarks, proposedFromFinds, resolveMarks, tagLast } from "./marks";
 import { normalizeEmotions } from "./emotions";
 import { caseCheckAllowed, guardedEntrance, pushCaseCheck, rememberCaseCheck } from "./case-checks";
+import { contactGear, supportedCaseOption } from "./arkham-gear";
 
 export const MAX_ACTION_LENGTH = 500;
 export const MAX_ANSWER_LENGTH = 400;
@@ -27,6 +28,18 @@ const MOVE_LABELS = { attack: "Атака", ability: "Умение", dodge: "З�
  * Состояние меняется на месте — вызывающий сохраняет его вместе с записями.
  * `prior` — уже сохранённые записи журнала (для промпта).
  */
+const professionalEquipment = [
+  "Электрический фонарик", "Редакционное удостоверение", "Фотоаппарат со вспышкой",
+  "Лупа", "Докторский саквояж", "Армейский нож", "Мел и свечи",
+];
+
+const equipmentByScene = [
+  { equipment: "Лупа", when: /(?:смазан|бледн|мелк)[^.!?]{0,35}(?:штамп|печать|надпис|букв)/iu, text: "Рассмотреть плохо читаемую отметку через лупу" },
+  { equipment: "Электрический фонарик", when: /темнота|неосвещ[её]н|в полумраке/iu, text: "Посветить фонариком под ноги и осмотреть проход" },
+  { equipment: "Фотоаппарат со вспышкой", when: /свеж(?:ие|ий) след|осыпающ/iu, text: "Зафиксировать свежие следы на снимке" },
+  { equipment: "Армейский нож", when: /беч[её]вк|обвязк/iu, text: "Аккуратно снять обвязку армейским ножом" },
+];
+
 export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordish[], input: TurnInput): Promise<TurnOutcome> {
   const { character: c, campaign: w } = state;
   const world = worldOf(c);
@@ -37,10 +50,34 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   if (arkham) prepareControlAddress(w);
   const horror = arkham ? w.case?.horror : undefined;
   const control = arkhamControlCase(horror?.control);
+  const contactSupport = horror?.generated ? contactGear(c) : undefined;
   const contact = horrorScene(w);
+  const archiveTrial = horror?.control === "borrowed-reflection";
+  const credential = "Удостоверение читателя";
+  const issueCredential = "Получить временное удостоверение";
+  const showCredential = "Показать удостоверение дежурной";
+  const equipmentActions = [
+    { item: credential, control: "borrowed-reflection", location: "L1", text: showCredential, result: "Дежурная сверяет печать. «Вот лист выдачи. Учти, номера залов повторяются в разных крыльях».", evidence: true },
+    { item: "Редакционное удостоверение", control: "borrowed-reflection", location: "L1", text: "Представиться журналистом", result: "Дежурная соглашается рассказать о пропаже для газеты и показывает запись в листе выдачи.", evidence: true },
+    { item: "Лупа", control: "borrowed-reflection", location: "L1", text: "Рассмотреть штамп через лупу", result: "Под лупой становится видна надпись на смазанном штампе. Дежурная позволяет сверить её с листом выдачи.", evidence: true },
+    { item: "Фотоаппарат со вспышкой", control: "borrowed-reflection", location: "L2", text: "Сфотографировать выкройку чехла", result: "Ты фиксируешь на снимке помету реставратора и переписываешь её в журнал.", evidence: true },
+    { item: "Армейский нож", control: "last-lantern", location: "L1", text: "Перерезать бечёвку на пачке ведомостей", result: "Грузчик кивает на перевязанную пачку. Ты срезаешь отсыревшую бечёвку, не задев бумаги. Между ведомостями лежит запись сменщика.", evidence: true },
+    { item: "Мел и свечи", control: "borrowed-reflection", location: "L2", text: "Мелом отметить положение рамы на выкройке", result: "Сопоставив меловые отметки на полу с выкройкой, ты понимаешь, как чехол перекрывает отражение, не касаясь стекла. На выкройке видна приписка реставратора.", evidence: true },
+    { item: "Докторский саквояж", control: "last-lantern", location: "L4", text: "Предложить осмотреть сторожа", result: "Дежурный врач разрешает осмотр. Сторож приходит в себя и шепчет: «Выключил фонарь — только тогда скрежет прекратился».", evidence: false },
+  ];
+  const localEquipment = () => equipmentActions.filter((action) =>
+    action.control === horror?.control && action.location === w.current && c.items.includes(action.item));
+  const torchChoice = "Осветить пол фонариком и повернуть раму";
+  const hasTorch = c.items.includes("Электрический фонарик");
+  const managedItem = (name: string) => /^(?:аптечка|электрический фонарик|удостоверение читателя)$/iu.test(name.trim());
   const addressCluesFound = () => contact?.leads.every((id) => w.case?.clues.some((clue) => clue.id === id && clue.found));
   const generatedLead = () => horror?.generated && w.case?.clues.find((clue) =>
     clue.at === w.current && !clue.found && horror.generated?.leads.includes(clue.id));
+  const ownsEquipment = (name: string) =>
+    professionalEquipment.some((item) => sameName(item, name)) && c.items.includes(name);
+  const ordinaryKey = () => arkham && !control && w.case?.clues.find((clue) =>
+    clue.at === w.current && clue.key && !clue.found && !clue.requires);
+  const inspectWithoutItem = "Проверить местные улики обычным осмотром";
   const searchLead = "Изучить местные записи о происшествии";
   if (contact && horror?.stage === "contact" && input.kind !== "choice") {
     throw new GameError("Сначала выбери, как выйти из контакта. Можно отступить.", 409);
@@ -86,7 +123,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   };
 
   /** Ход рассказчика: промпт, проверки, применение изменений, бой, если модель его объявила. */
-  const narrate = async (kind: TurnRecord["kind"], label: string, action: string, opts: { keepHp?: boolean; keepSanity?: boolean; preRolls?: TurnRecord["rolls"]; extraUsage?: Usage; allowMove?: boolean; caseCheck?: CaseCheck; offerCheck?: boolean } = {}) => {
+  const narrate = async (kind: TurnRecord["kind"], label: string, action: string, opts: { keepHp?: boolean; keepSanity?: boolean; preRolls?: TurnRecord["rolls"]; extraUsage?: Usage; allowMove?: boolean; caseCheck?: CaseCheck; protectEquipment?: string; offerCheck?: boolean } = {}) => {
     const { provider, model } = deps.router.route("narrator", deps.tier);
     // Готовые действия в Аркхэме используют только проверку, показанную игроку заранее.
     const resolveWithoutRoll = arkham && !opts.preRolls?.length && !opts.offerCheck;
@@ -152,6 +189,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     confineCaseResponse(resp);
     const applied = applyChanges(R, c, w, {
       ...resp.changes,
+      ...(arkham ? { addItems: resp.changes.addItems?.filter((name) => !managedItem(name)), removeItems: resp.changes.removeItems?.filter((name) => !managedItem(name) && (!opts.protectEquipment || !sameName(name, opts.protectEquipment))) } : {}),
       hp: opts.keepHp ? 0 : resp.changes.hp,
       sanity: opts.keepSanity ? 0 : resp.changes.sanity,
       questDone: resp.questDone,
@@ -196,6 +234,20 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     const pushedOption = opts.caseCheck && rolled && !rolled.success ? pushCaseCheck(w, c, opts.caseCheck) : undefined;
     const checkedOption = pushedOption ?? entrance?.suggestion;
     let checkShown = !!checkedOption;
+    if (arkham && w.case && !control && w.current !== CASE_HUB_ID &&
+        !resp.suggestions.some((item) => item.equipment && ownsEquipment(item.equipment))) {
+      const description = locationById(w, w.current)?.desc ?? "";
+      const available = equipmentByScene.find((item) => ownsEquipment(item.equipment) && item.when.test(description));
+      if (available) resp.suggestions.unshift({ text: available.text, equipment: available.equipment });
+    }
+    const proposedEquipment = arkham && !!w.case && resp.suggestions.some((item) => item.equipment);
+    let equipmentShown = false;
+    if (proposedEquipment) resp.suggestions = resp.suggestions.filter((item) => {
+      if (!item.equipment) return true;
+      if (equipmentShown || w.current === CASE_HUB_ID || !ownsEquipment(item.equipment) || item.present) return false;
+      equipmentShown = true;
+      return true;
+    });
     resp.suggestions = resp.suggestions.map(({ present, check, ...s }) => {
       const canPresent = present && w.case?.clues.some((clue) => clue.id === present && clue.found && !clue.requires);
       if (!arkham) return { ...s, ...(check ? { check } : {}), ...(canPresent ? { present } : {}) };
@@ -206,12 +258,15 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     });
     if (checkedOption) {
       const otherOptions = resp.suggestions.filter(({ text }) => !sameName(text, checkedOption.text));
-      resp.suggestions = [checkedOption, ...otherOptions.slice(0, 2)];
+      const gear = otherOptions.find((item) => item.equipment);
+      resp.suggestions = gear
+        ? [checkedOption, gear, ...otherOptions.filter((item) => item !== gear).slice(0, 1)]
+        : [checkedOption, ...otherOptions.slice(0, 2)];
     }
     if (arkham && w.case) {
       const localKey = w.case.clues.some((clue) => clue.at === w.current && clue.key && !clue.found);
       const previous = [...prior].reverse().find((turn) => turn.kind !== "lookup" && turn.kind !== "checkOffer");
-      const canContinue = !!checkedOption || localKey || resp.suggestions.some((s) => s.present);
+      const canContinue = !!checkedOption || localKey || resp.suggestions.some((s) => s.present || s.equipment);
       const conversational = kind === "action" || kind === "choice";
       const oldBeats = previous?.beats ?? [];
       const repeated = conversational && !!w.npc && !opts.preRolls?.length && !applied.effects.length &&
@@ -227,9 +282,26 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         resp.suggestions = resp.suggestions.filter((item) => item.present || item.text.toLowerCase() !== label.toLowerCase());
       }
     }
+    if (proposedEquipment && ordinaryKey() && !generatedLead()) {
+      resp.sceneExhausted = false;
+      resp.suggestions = [{ text: inspectWithoutItem }, ...resp.suggestions.filter((item) => item.text !== inspectWithoutItem).slice(0, 3)];
+    }
     if (generatedLead()) {
       resp.sceneExhausted = false;
       resp.suggestions = [{ text: searchLead }, ...resp.suggestions.filter((item) => item.text !== searchLead).slice(0, 2)];
+    }
+    if (arkham && w.case && !control) {
+      const base = resp.suggestions.find((item) => item.check?.caseCheck);
+      const assisted = base && supportedCaseOption(c, base);
+      if (assisted) {
+        const options = resp.suggestions.filter((item) => !item.equipment);
+        if (ordinaryKey() && !generatedLead() && !options.some((item) => item.text === inspectWithoutItem)) {
+          options.unshift({ text: inspectWithoutItem });
+        }
+        // Ключевая находка остаётся первой, если её можно получить прямым осмотром.
+        options.splice(options.indexOf(base) + 1, 0, assisted);
+        resp.suggestions = options.slice(0, 4);
+      }
     }
     w.npc = resp.speaker;
     w.turn++;
@@ -266,10 +338,10 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     deps.emit?.({ type: "beats", beats: record.beats });
   };
 
-  const contactChoices = () => {
+  const contactChoices = (legacyTorch = false) => {
     const template = contact!.template;
     const frightened = c.phobia === template.phobia;
-    return [
+    const options = [
       ...(addressCluesFound() ? [{ id: "prepared", text: template.prepared.choice }] : []),
       { id: "risk", text: template.risky.choice, check: { skill: "Внимательность", dc: 12, caseCheck: {
         kind: "sanity" as const, approach: "endure" as const, obstacle: "контакт с сущностью", skill: "Внимательность", dc: 12,
@@ -279,6 +351,17 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       } } },
       { id: "retreat", text: "Отступить на улицу" },
     ];
+    const risk = options.find((option) => option.id === "risk")!;
+    if (contactSupport && !legacyTorch && risk.check) {
+      options.push({ id: "supported", text: contactSupport.action, check: { ...risk.check, caseCheck: {
+        ...risk.check.caseCheck, stake: frightened ? "При провале потеряешь 1 рассудок вместо 2." : "При провале снаряжение предотвратит потерю 1 рассудка.",
+      } } });
+    } else if (hasTorch && (control || legacyTorch) && template === arkhamControlCase("borrowed-reflection") && risk.check) {
+      options.push({ id: "torch", text: torchChoice, check: { ...risk.check, caseCheck: {
+        ...risk.check.caseCheck, stake: frightened ? "При провале потеряешь 1 рассудок." : "Фонарик поможет удержать раму при неудаче.",
+      } } });
+    }
+    return options;
   };
 
   const localClue = () => w.case?.clues.find((clue) => clue.at === w.current && !clue.found && !clue.requires);
@@ -381,12 +464,23 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   };
 
   switch (input.kind) {
+    case "useKit": {
+      if (!arkham || pendingCheck || c.hp <= 0 || c.hp >= c.hpMax || !c.items.includes("Аптечка")) {
+        throw new GameError("Сейчас аптечку применить нельзя.", 409);
+      }
+      const previous = prior.findLast((record) => record.kind !== "lookup" && record.kind !== "checkOffer");
+      const npc = w.npc;
+      const applied = applyChanges(R, c, w, { hp: 3, removeItems: ["Аптечка"] });
+      sceneRecord("useKit", "Использую аптечку", "Ты перевязываешь рану и убираешь использованную аптечку.", previous?.suggestions ?? [], applied);
+      w.npc = npc;
+      break;
+    }
     case "start": {
       if (w.turn > 0) throw new GameError("Приключение уже началось.");
       const place = locationById(w, w.current)!;
       await deps.onArrive?.();
       if (control) {
-        sceneRecord("start", "Начало дела", w.hook);
+        sceneRecord("start", "Начало дела", w.hook, archiveTrial && !w.case?.archiveCredentialIssued ? [{ text: issueCredential }] : []);
         break;
       }
       const { resp } = await narrate("start", "Начало приключения", systemActions.start(place.name));
@@ -414,7 +508,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       if (!pick) throw new GameError(arkham ? "Эта попытка уже неактуальна." : "Этот вариант уже неактуален.", 409);
       if (contact && horror?.stage === "contact") {
         const template = contact.template;
-        const option = contactChoices()[input.index];
+        const option = contactChoices(pick.text === torchChoice)[input.index];
         if (!option || option.text !== pick.text) throw new GameError("Этот вариант уже неактуален.", 409);
         if (option.id === "retreat") {
           horror.stage = "approach";
@@ -432,12 +526,42 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
           deps.emit?.({ type: "roll", roll: result });
           outcome = result.success ? template.risky.success : template.risky.failure;
           sanity = result.success ? 0 : c.phobia === template.phobia ? -2 : -1;
+          if (option.id === "supported" && contactSupport) {
+            sanity = Math.min(0, sanity + 1);
+            outcome = contactSupport.contact + " " + outcome;
+          } else if (option.id === "torch") {
+            sanity = Math.min(0, sanity + 1);
+            outcome = "Ты направляешь луч в пол. Граница настоящего проёма остаётся видна. " + outcome;
+          }
         }
         horror.stage = "resolved";
         const clue = w.case!.clues.find((item) => item.id === contact.clue)!;
         const applied = collectControlClue(clue.id, sanity);
         sceneRecord("choice", option.text, `${outcome} ${clue.text}`, [], applied, rolls, template.illustration);
         await checkBroken();
+        break;
+      }
+      if (archiveTrial && pick.text === issueCredential && w.current === "L0" && !w.case!.archiveCredentialIssued) {
+        const applied = applyChanges(R, c, w, { addItems: [credential] });
+        if (!applied.added.includes(credential)) throw new GameError("В инвентаре нет места.");
+        w.case!.archiveCredentialIssued = true;
+        sceneRecord("choice", pick.text, "Уэйкфилд выдаёт временное удостоверение для этого дела: «Покажи удостоверение дежурной у каталога».", [], applied);
+        break;
+      }
+      const equipment = localEquipment().find((action) => action.text === pick.text);
+      if (equipment) {
+        const clue = equipment.evidence ? localClue() : undefined;
+        if (equipment.evidence && !clue) throw new GameError("Эта запись уже в журнале.", 409);
+        sceneRecord("choice", pick.text, clue ? `${equipment.result} ${clue.text}` : equipment.result,
+          [], clue ? collectControlClue(clue.id) : emptyApplied());
+        break;
+      }
+      if (pick.equipment && !c.items.includes(pick.equipment)) {
+        throw new GameError("Этого предмета больше нет в снаряжении.", 409);
+      }
+      const directClue = ordinaryKey();
+      if (directClue && pick.text === inspectWithoutItem && !pick.equipment) {
+        sceneRecord("choice", pick.text, directClue.text, [], collectControlClue(directClue.id));
         break;
       }
       const lead = generatedLead();
@@ -454,18 +578,28 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       let action = pick.text;
       const preRolls: TurnRecord["rolls"] = [];
       const check = pick.check?.caseCheck;
+      const original = pick.equipment && check && last?.suggestions?.find((item) =>
+        !item.equipment && item.check?.caseCheck?.obstacle === check.obstacle);
+      const approachText = original ? original.text : pick.text;
+      if (pick.equipment && check && !caseCheckAllowed(w, c, check, approachText)) {
+        throw new GameError("Эта проверка уже неактуальна.", 409);
+      }
       if (arkham && check?.raisedStakes &&
-          (last !== recent.find((r) => r.kind !== "checkOffer") || !caseCheckAllowed(w, c, check, pick.text))) {
+          (last !== recent.find((r) => r.kind !== "checkOffer") || !caseCheckAllowed(w, c, check, approachText))) {
         throw new GameError("Эта повторная попытка уже неактуальна.", 409);
       }
-      if (pick.check && (!arkham || (check && !pick.present && caseCheckAllowed(w, c, check, pick.text)))) {
+      if (pick.check && (!arkham || (check && !pick.present && caseCheckAllowed(w, c, check, approachText)))) {
         const roll = await rollCheck({ skill: pick.check.skill, dc: pick.check.dc, edge: arkham ? check?.edge : undefined });
-        if (arkham && check) rememberCaseCheck(w, c, check, pick.text, roll);
+        if (arkham && check) rememberCaseCheck(w, c, check, approachText, roll);
         deps.emit?.({ type: "roll", roll });
         preRolls.push(roll);
         action = systemActions.checked(pick.text, roll.summary);
       }
-      const { resp } = await narrate("choice", pick.text, action, { preRolls, allowMove: true, caseCheck: preRolls.length ? check : undefined });
+      if (pick.equipment) {
+        if (original) action += `\n[Задача исходного действия] ${original.text}`;
+        action += `\n[Снаряжение] Герой применяет «${pick.equipment}» именно указанным способом. Покажи конкретную ситуативную пользу с учётом результата проверки. Ключевые улики доступны и обычным осмотром. Не расходуй предмет.`;
+      }
+      const { resp } = await narrate("choice", pick.text, action, { preRolls, allowMove: true, caseCheck: preRolls.length ? check : undefined, protectEquipment: original ? pick.equipment : undefined });
       await maybeStartCombat(resp);
       await checkDowned();
       await checkBroken();
@@ -516,12 +650,17 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         const template = contact.template;
         const phobia = c.phobia === template.phobia ? ` Здесь тебя настигает твой страх: ${c.phobia.toLowerCase()}.` : "";
         sceneRecord("travel", `Путь в «${t.to.name}»`, template.encounter + phobia,
-          contactChoices().map(({ id: _id, ...option }) => option), emptyApplied(), [], template.illustration, contact.approach);
+          contactChoices().map(({ id, ...option }) => ({ ...option, ...(id === "torch" ? { equipment: "Электрический фонарик" } : id === "supported" && contactSupport ? { equipment: contactSupport.item } : {}) })), emptyApplied(), [], template.illustration, contact.approach);
         break;
       }
       if (control) {
         const clue = localClue();
-        sceneRecord("travel", `Путь в «${t.to.name}»`, t.to.desc || "Ты на месте.", clue ? [{ text: inspectChoice }] : []);
+        const options = [
+          ...(archiveTrial && w.current === "L0" && !w.case?.archiveCredentialIssued ? [{ text: issueCredential }] : []),
+          ...(clue ? [{ text: inspectChoice }] : []),
+          ...localEquipment().filter((action) => !action.evidence || clue).map(({ item, text }) => ({ text, equipment: item })),
+        ];
+        sceneRecord("travel", `Путь в «${t.to.name}»`, t.to.desc || "Ты на месте.", options);
         break;
       }
       const late = "timeUp" in t && t.timeUp ? " Это последний визит: время вышло, после этой сцены герою придётся закрыть дело." : "";

@@ -1,5 +1,5 @@
 import { createCharacter, hashStr, layoutCampaign, layoutCase, validateDraft, type Campaign, type CaseSeed, type CharacterDraft, type QuestSeed, type Rng } from "@ash/engine";
-import { addUsage, backstoryPrompt, caseEvidencePrompt, casePrompt, emptyUsage, extractJson, questPrompt, type ModelRouter, type Tier, type Usage } from "@ash/llm";
+import { addUsage, caseEvidencePrompt, casePrompt, emptyUsage, extractJson, questPrompt, type ModelRouter, type Tier, type Usage } from "@ash/llm";
 import { isWorldId, worldOf, type World } from "@ash/worlds";
 import { arkhamControlCase, prepareControlAddress } from "./arkham-control";
 import { attachGeneratedHorror, entityPremise, generatedEntity, generatedHorrorSeed, horrorAddressEvidence } from "./arkham-horror";
@@ -166,13 +166,4 @@ export async function newGame(o: {
   }
   const usedFallback = !campaign;
   return { character, campaign: campaign ?? layout(isCase && world.fallbackCase ? world.fallbackCase : world.fallbackQuest), insider: insider && !usedFallback, usage, model, usedFallback };
-}
-
-/** Предыстория по выбору игрока — служебной моделью. */
-export async function generateBackstory(o: { router: ModelRouter; draft: CharacterDraft; signal?: AbortSignal }): Promise<{ text: string; usage: Usage }> {
-  const { provider, model } = o.router.route("utility");
-  // Лимит с запасом: служебная модель тратит до 2000 токенов на скрытые рассуждения.
-  const r = await provider.complete({ model, signal: o.signal, maxTokens: 3000, reasoningEffort: "minimal", temperature: 1, messages: [{ role: "user", content: backstoryPrompt(draftWorld(o.draft), o.draft) }] });
-  if (!r.text.trim()) throw new GameError("Мастер не успел придумать предысторию — попробуй ещё раз.");
-  return { text: r.text.trim().replace(/^["«]|["»]$/g, "").slice(0, 1200), usage: r.usage };
 }
