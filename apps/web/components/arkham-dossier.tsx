@@ -116,7 +116,7 @@ export function ArkhamDossier({
               <h2>{w.questTitle}</h2>
               <p>{w.hook}</p>
               <div className="objective-list">{w.objectives.map(o => <label key={o.id}><input type="checkbox" checked={checks[o.id] ?? !!o.done} onChange={e => onCheck(o.id,e.target.checked)} /><span>{o.text}</span></label>)}</div>
-              {!c.result && <button className="novel-paper" disabled={busy} onClick={onCloseCase}>Раскрыть дело</button>}
+              {!c.result && <button className="novel-paper" disabled={busy || !!c.exitBlocked} onClick={onCloseCase}>Раскрыть дело</button>}
             </section>
             <div className="archive-mark">
               <span>Архив расследования</span>

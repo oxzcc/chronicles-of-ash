@@ -903,6 +903,56 @@ describe.skipIf(!url)("база", () => {
     await expect(loadCampaign(db, crypto.randomUUID(), id)).rejects.toThrow(/не найдена/);
   });
 
+  it("Шёпот в затопленном подвале: требование уйти и обрушение лестницы сохраняются как разные ситуации", async () => {
+    const uid = crypto.randomUUID();
+    await ensureUser(db, uid);
+    const arkham = getWorld("arkham");
+    const g = await newGame({
+      router: fakeRouter(), tier: "free", rng: mulberry32(1), seed: "confine",
+      draft: { ...draft, world: "arkham", cls: "journalist", phobia: "Темнота", base: { ...arkham.rules.recommended.journalist! }, skills: ["Обман", "Архивы"] },
+    });
+    g.campaign.questTitle = "Шёпот в затопленном подвале";
+    const bar = g.campaign.locations.find((l) => l.id === g.campaign.current)!;
+    bar.name = "Синий кальмар";
+    const mill = g.campaign.locations.find((l) => l.type === "cellar")!;
+    mill.name = "Затопленный подвал мельницы Блэквуда";
+    g.campaign.case!.known.push(mill.id);
+    const id = await createCampaign(db, uid, g);
+    const read = () => loadCampaign(db, uid, id);
+    const context = deps({ rng: () => 0.9, router: scriptedRouter([
+      { beats: [{ speaker: null, text: "Тео требует, чтобы героиня ушла. Вышибала ждёт у двери." }] },
+      { beats: [{ speaker: null, text: "Ты спускаешься в затопленный подвал мельницы." }] },
+      { beats: [{ speaker: null, text: "Гнилые ступени с треском падают в воду." }], exitObstacle: "collapsedStairs" },
+    ]) });
+    const step = async (input: Parameters<typeof playTurn>[3]) => {
+      const before = await read();
+      const out = await playTurn(context, before.state, before.recent, input);
+      await saveTurn(db, before, out.state, out.records);
+      return read();
+    };
+
+    const toldToLeave = await step({ kind: "action", text: "Возражаю Тео" });
+    expect(publicCampaign(toldToLeave.state.campaign).case?.exitBlocked).toBeUndefined();
+    expect((await step({ kind: "leave" })).state.campaign.current).toBe(CASE_HUB_ID);
+    await step({ kind: "travel", to: mill.id });
+    const blocked = await step({ kind: "action", text: "Проверяю ступени" });
+    expect(publicCampaign(blocked.state.campaign).case?.exitBlocked).toMatch(/Лестница обрушилась/);
+    await expect(step({ kind: "leave" })).rejects.toThrow(/Лестница обрушилась/);
+    await expect(step({ kind: "travel", to: CASE_HUB_ID })).rejects.toThrow(/Лестница обрушилась/);
+    await expect(step({ kind: "close", answers: {} })).rejects.toThrow(/Лестница обрушилась/);
+    expect((await read()).turnNo).toBe(blocked.turnNo);
+    expect(blocked.recent.at(-1)?.suggestions[0]?.text).toBe("Поискать обход обрушившейся лестницы");
+
+    const found = await step({ kind: "choice", index: 0 });
+    expect(found.state.campaign.current).toBe(mill.id);
+    expect(found.recent.at(-1)?.narration).toContain("служебный лаз");
+    expect(found.recent.at(-1)?.rolls).toEqual([]);
+    expect(publicCampaign(found.state.campaign).case?.exitBlocked).toBeUndefined();
+    const outside = await step({ kind: "leave" });
+    expect(outside.state.campaign.current).toBe(CASE_HUB_ID);
+    expect(outside.state.campaign.case?.cellarExits?.[mill.id]).toBe("cleared");
+  });
+
   it("снаряжение: выдача, предъявление, расход и встреча с фонариком и без него", async () => {
     const uid = crypto.randomUUID();
     await ensureUser(db, uid);

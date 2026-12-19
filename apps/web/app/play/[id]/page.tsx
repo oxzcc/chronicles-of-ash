@@ -687,7 +687,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
 
         {combat && atEnd && !streaming && !enter && <CombatPanel w={w} c={c} disabled={busy} onMove={(move, target) => send({ kind: "combat", move, target }, move)} />}
 
-        {showChoices && !horrorActive && !w.case?.result && w.case && w.case.visits >= w.case.limit && (
+        {showChoices && !horrorActive && !w.case?.exitBlocked && !w.case?.result && w.case && w.case.visits >= w.case.limit && (
           <button className="btn vn-case-done" onClick={() => setClosing("confirm")}>
             Время вышло — закрыть дело
           </button>
@@ -697,13 +697,14 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
         )}
         {showChoices && !atHub && (
           <div className="vn-choices">
+            {w.case?.exitBlocked && <p role="status">{w.case.exitBlocked}</p>}
             {(suggestions.length > 0 || (w.case && !w.case.result)) && (
               <Suggestions
                 items={suggestions}
                 c={c}
                 disabled={busy}
                 material={!!w.case}
-                onLeave={w.case && !w.case.result && !horrorActive ? () => send({ kind: "leave" }, "Выхожу на улицу") : undefined}
+                onLeave={w.case && !w.case.result && !w.case.exitBlocked && !horrorActive ? () => send({ kind: "leave" }, "Выхожу на улицу") : undefined}
                 onPick={(index) => {
                   const s = suggestions[index]!;
                   // «Предъявить» — свой ход: уличит ли улика собеседника, решает игра.

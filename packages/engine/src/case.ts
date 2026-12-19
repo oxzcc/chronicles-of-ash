@@ -105,6 +105,8 @@ export interface CaseState {
   /** Сколько рассудка герой потерял в этом деле (срывы тоже на счету). */
   sanityLost: number;
   archiveCredentialIssued?: true;
+  /** Состояние обходного пути у обрушившейся лестницы, по адресу. */
+  cellarExits?: Record<string, "blocked" | "cleared">;
   horror?: {
     control?: string;
     stage: "approach" | "contact" | "resolved";
@@ -297,11 +299,18 @@ export function ensureCaseHub(w: Campaign): MapLocation {
   return hub;
 }
 
-/** Завершить сцену и выйти на улицу. Время дела не тратится, даже когда визиты уже кончились. */
+/** Публичная причина, по которой обычный выход сейчас недоступен. */
+export function caseExitBlock(w: Campaign): string | undefined {
+  if (w.case?.cellarExits?.[w.current] === "blocked") return "Лестница обрушилась. Нужно найти другой выход.";
+}
+
+/** Завершить сцену и выйти на улицу без расхода визита. */
 export function leaveCase(w: Campaign): { from: MapLocation; to: MapLocation } {
   if (!w.case) throw new Error("Нет дела.");
   if (w.case.result) throw new Error("Дело уже закрыто.");
   if (w.combat) throw new Error("Нельзя уйти посреди боя.");
+  const blocked = caseExitBlock(w);
+  if (blocked) throw new Error(blocked);
   const from = locationById(w, w.current)!;
   const to = ensureCaseHub(w);
   if (from.id === to.id) throw new Error("Ты уже на улице.");
@@ -471,6 +480,7 @@ export interface PublicCase {
   result: CaseResult | null;
   pendingCheck?: Omit<PendingCaseCheck, "check"> & { check: Pick<CaseCheck, "skill" | "dc" | "edge" | "stake"> };
   horrorActive?: true;
+  exitBlocked?: string;
   searchingAddress?: true;
   /** Только после закрытия. */
   reveal?: { truth: string; answers: Record<string, string>; par: number };
@@ -495,6 +505,7 @@ export function publicCampaign(w: Campaign): PublicCampaign {
       id: pending.id, text: pending.text,
       check: { skill: pending.check.skill, dc: pending.check.dc, edge: pending.check.edge, stake: pending.check.stake },
     } } : {}),
+    exitBlocked: caseExitBlock(w),
     ...(c.horror?.stage === "contact" ? { horrorActive: true } : {}),
     ...(c.horror?.access && !c.horror.access.found ? { searchingAddress: true } : {}),
     clues: c.clues.filter((x) => x.found).map(({ id, text, title, at, requires }) => ({ id, text, at, ...(title ? { title } : {}), ...(requires ? { requires } : {}) })),

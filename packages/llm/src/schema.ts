@@ -240,6 +240,7 @@ const rawResponseSchema = (r: Ruleset) => z.object({
   clues: idList(4, 8).default([]),
   reveal: idList(4, 80).default([]),
   suggestions: z.array(z.unknown()).catch([]).default([]),
+  exitObstacle: z.literal("collapsedStairs").optional().catch(undefined),
   sceneExhausted: z.boolean().catch(false).default(false),
   /** Память о людях: манера речи, сдвиг отношения, что сказал. Проверяет движок (applyNpcNotes). */
   npcs: z
@@ -293,6 +294,7 @@ function buildGmResponseSchema(rules: Ruleset) {
       move: r.move,
       npcs: r.npcs,
       sceneExhausted: r.sceneExhausted,
+      exitObstacle: r.exitObstacle,
       suggestions,
     };
   });

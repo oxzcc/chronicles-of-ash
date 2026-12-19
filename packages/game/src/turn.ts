@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  applyCaseChanges, applyChanges, applyNpcNotes, breakDown, caseSolved, checkTwist, effect, emptyApplied, presentClue, CASE_HUB_ID, CASE_LIMITS, closeCase, combatSummary, isUnhinged, deductionCandidates, ensureCaseHub, knockOut, leaveCase, locationById, lookup, markDeduction,
+  applyCaseChanges, applyChanges, applyNpcNotes, breakDown, caseExitBlock, caseSolved, checkTwist, effect, emptyApplied, presentClue, CASE_HUB_ID, CASE_LIMITS, closeCase, combatSummary, isUnhinged, deductionCandidates, ensureCaseHub, knockOut, leaveCase, locationById, lookup, markDeduction,
   playerMove, sameName, skillCheck, startCombat, storyMove, travel, travelCase,
   type CaseCheck, type CheckRequest, type CombatEvent, type CombatOutcome, type TurnEffect, type Verdict,
 } from "@ash/engine";
@@ -79,6 +79,7 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
   const ordinaryKey = () => arkham && !control && w.case?.clues.find((clue) =>
     clue.at === w.current && clue.key && !clue.found && !clue.requires);
   const inspectWithoutItem = "Проверить местные улики обычным осмотром";
+  const findExit = "Поискать обход обрушившейся лестницы";
   const searchLead = "Изучить местные записи о происшествии";
   if (contact && horror?.stage === "contact" && input.kind !== "choice") {
     throw new GameError("Сначала выбери, как выйти из контакта. Можно отступить.", 409);
@@ -130,6 +131,9 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     const resolveWithoutRoll = arkham && !opts.preRolls?.length && !opts.offerCheck;
     if (resolveWithoutRoll) action += "\n[Без проверки] Опиши последствия действия без броска. Не выдумывай результат проверки.";
 
+    const cellarExit = w.case?.cellarExits?.[w.current];
+    if (cellarExit === "blocked") action += "\n[Выход перекрыт] Лестница обрушилась. Поиск обхода выполняет отдельный вариант игры. Продолжи сцену в подвале.";
+    if (cellarExit === "cleared") action += "\n[Выход доступен] Игрок уже нашёл обход обрушившейся лестницы.";
     const entrance = arkham && (kind === "start" || kind === "travel") ? guardedEntrance(w, c) : undefined;
     if (entrance) action += "\n[Устройство места] " + entrance.scene;
 
@@ -314,6 +318,16 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
         options.splice(options.indexOf(base) + 1, 0, assisted);
         resp.suggestions = options.slice(0, 4);
       }
+    }
+    if (arkham && w.case && !r.degraded && resp.exitObstacle === "collapsedStairs" &&
+        (kind === "action" || kind === "choice") && !cellarExit && locationById(w, w.current)?.type === "cellar") {
+      (w.case.cellarExits ??= {})[w.current] = "blocked";
+      resp.beats.push({ speaker: null, text: caseExitBlock(w)! });
+      resp.narration = beatsText(resp.beats);
+    }
+    if (caseExitBlock(w)) {
+      resp.sceneExhausted = false;
+      resp.suggestions = [{ text: findExit }, ...resp.suggestions.filter(({ text }) => text !== findExit).slice(0, 3)];
     }
     w.npc = resp.speaker;
     w.turn++;
@@ -521,6 +535,14 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
       const last = arkham ? recent.find((r) => r.kind !== "lookup" && r.kind !== "checkOffer") : recent.find((r) => r.suggestions?.length);
       const pick = last?.suggestions?.[input.index];
       if (!pick) throw new GameError(arkham ? "Эта попытка уже неактуальна." : "Этот вариант уже неактуален.", 409);
+      if (pick.text === findExit && caseExitBlock(w)) {
+        w.case!.cellarExits![w.current] = "cleared";
+        const nearby = last?.suggestions?.filter(({ text }) => text !== findExit);
+        const npc = w.npc;
+        sceneRecord("choice", pick.text, "За кладкой у основания стены ты находишь служебный лаз. Он ведёт наружу. Теперь можно выйти на улицу.", nearby);
+        w.npc = npc;
+        break;
+      }
       if (contact && horror?.stage === "contact") {
         const template = contact.template;
         const option = contactChoices(pick.text === torchChoice)[input.index];
@@ -764,6 +786,8 @@ export async function playTurn(deps: TurnDeps, state: GameState, prior: Recordis
     }
     case "close": {
       const cs = needCase();
+      const blocked = caseExitBlock(w);
+      if (blocked) throw new GameError(blocked);
       const answers = Object.fromEntries(cs.questions.map((q) => [q.id, String(input.answers?.[q.id] ?? "").trim().slice(0, MAX_ANSWER_LENGTH)]));
       if (!Object.values(answers).some(Boolean)) throw new GameError("Ответь хотя бы на один вопрос.");
       let verdicts: Record<string, Verdict> | null = null;
