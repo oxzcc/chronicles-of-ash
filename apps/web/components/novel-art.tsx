@@ -236,6 +236,33 @@ export function DialogueArt({health,sanity}: {health:number;sanity:number}) { re
 </defs>
 </svg></>
 ); }
+export function StreetChoicesArt() {
+  return (
+    <svg className="street-choices-art" viewBox="0 0 933 576" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <filter id="street-choices-mask-blur" x="-10%" y="-15%" width="120%" height="130%">
+          <feGaussianBlur stdDeviation="13" />
+        </filter>
+        <mask id="street-choices-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="933" height="576" style={{ maskType: "alpha" }}>
+          <rect y="28" width="933" height="520" fill="white" filter="url(#street-choices-mask-blur)" />
+        </mask>
+      </defs>
+      <image
+        href="/assets/novel/original/9121989777634b08.png"
+        x="-368.934"
+        width="1670.85"
+        height="576"
+        preserveAspectRatio="none"
+        mask="url(#street-choices-mask)"
+      />
+    </svg>
+  );
+}
+
+export function ChoicePaper() {
+  return <svg fill="none" className="original-art HoverArt" viewBox="490 712 941 72" preserveAspectRatio="none" aria-hidden="true"><use href="#choice-highlight" /></svg>;
+}
+
 export function HoverArt() { return (
 <svg width="1920" height="1088" viewBox="490 712 941 72" fill="none" aria-hidden="true" focusable="false" className="original-art HoverSource" preserveAspectRatio="none">
 <g clipPath="url(#hover-clip)">

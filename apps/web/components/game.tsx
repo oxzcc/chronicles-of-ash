@@ -9,7 +9,7 @@ import {
 import { worldOf } from "@ash/worlds";
 import type { Beat, Suggestion, TurnView } from "@/lib/client";
 import { BeatText, EffectChips } from "./vn";
-import { CheckArt, MistArt, BadgeArt, HoverArt } from "./novel-art";
+import { CheckArt, MistArt, BadgeArt, ChoicePaper, HoverArt } from "./novel-art";
 import { CheckDie } from "./arkham-check";
 
 /** Кубик на экране — из проверки навыка или из боя. */
@@ -123,10 +123,6 @@ export function checkOdds(c: Character, skill: string, dc: number) {
   let wins = 0;
   for (let d = 1; d <= 20; d++) if (d === 20 || (d !== 1 && d + mod >= dc)) wins++;
   return { mod, chance: wins * 5, stat: STATS[r.stat].short, proficient: !!(r.skill && c.skills.includes(r.skill)) };
-}
-
-function ChoicePaper() {
-  return <svg fill="none" className="original-art HoverArt" viewBox="490 712 941 72" preserveAspectRatio="none" aria-hidden="true"><use href="#choice-highlight" /></svg>;
 }
 
 function equipmentTag(name: string) {

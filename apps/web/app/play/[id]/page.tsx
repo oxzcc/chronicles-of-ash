@@ -487,7 +487,9 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
     .map((location) => scene?.locations[location.id])
     .find((image) => image?.status === "ready" && image.url && !failedBackgrounds.has(image.url));
   const locationBg = availableBackground && !failedBackgrounds.has(availableBackground) ? availableBackground
-    : nearbyBackground ? nearbyBackground.url : closureActive || (w.case && place.type === "office") ? "/assets/novel/office.png" : undefined;
+    : nearbyBackground ? nearbyBackground.url
+    : w.case && sceneLocation === CASE_HUB_ID ? "/assets/novel/street.webp"
+    : closureActive || (w.case && place.type === "office") ? "/assets/novel/office.png" : undefined;
   const titleCard = !closureActive && enter?.phase === "title";
   const beat = beats[Math.min(cursor, beats.length - 1)];
   const horrorActive = w.case?.horrorActive;
@@ -538,6 +540,8 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
   const furthest = Math.max(cursor, readThrough);
   const showChoices = !busy && !enter && (atEnd || (caseDialogue && furthest >= beats.length - 1)) && !combat && !closureActive;
   const showHub = showChoices && !!w.case && atHub && !w.case.result;
+  // Штатная фраза выхода повторяет приглашение выбрать адрес. Результаты поиска остаются в сцене.
+  const showStreetText = !showHub || batch.at(-1)?.kind !== "leave";
   const finale = closing === "resolution" && !!w.case?.result && atEnd && !streaming && !live && !!beat && !beat.speaker && !beat.hero;
   const submit = () => text.trim() && send({ kind: "action", text: text.trim() }, text.trim());
   const world = worldOf(c);
@@ -636,14 +640,14 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
           </div>
         </header>
       )}
-      <section data-speech-only={!!beat && !showChoices && !finale && !combat && closing !== "answers"} className={`vn-dock ${w.case && !closureActive ? "interaction-dock" : ""} ${closing === "answers" ? "vn-dock-close" : ""}`} hidden={titleCard}>
+      <section data-speech-only={!!beat && !showChoices && !finale && !combat && closing !== "answers"} className={`vn-dock ${w.case && !closureActive ? "interaction-dock" : ""} ${closing === "answers" ? "vn-dock-close" : ""} ${showHub ? "street-dock" : ""}`} hidden={titleCard}>
         {closing === "answers" && w.case ? (
           <CloseCase c={w.case} busy={busy} answers={closeAnswers} onChange={setCloseAnswers} onSubmit={submitClose} onCancel={() => { setClosing(null); setError(""); }} />
         ) : finale && w.case?.result && beat ? (
           <CaseFinale result={w.case.result} text={beat.text} />
         ) : (
           <>
-            {(beat || streaming) && (w.case ? (
+            {showStreetText && (beat || streaming) && (w.case ? (
               <ArkhamTextFrame
                 key={cursor}
                 speaker={heroLine ? c.name : speakerName}
@@ -674,7 +678,7 @@ export default function Play({ params }: { params: Promise<{ id: string }> }) {
                 )}
               </TextFrame>
             ))}
-            {closing !== "answers" && <Pips total={beats.length} at={cursor}
+            {showStreetText && closing !== "answers" && <Pips total={beats.length} at={cursor}
               maxSelectable={furthest + 1}
               onSelect={caseDialogue ? index => {
                 setReadThrough(furthest);

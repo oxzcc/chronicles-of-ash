@@ -55,23 +55,24 @@
  .novel-stage .vn-pips span[aria-current]{background:white}
  .novel-stage .vn-choices{position:absolute;top:212px;left:0;width:933px;height:340px;display:block;overflow:visible}
  .novel-stage .vn-choices .quick-actions{display:flex;flex-flow:column nowrap;align-items:stretch;justify-content:start;background:none;box-shadow:none;border:0;gap:0;width:933px;height:256px;overflow:auto;scrollbar-width:thin}
- .novel-stage .vn-choices .quick-actions .HoverSource{width:0;height:0}
- .novel-stage .vn-choices .quick-actions button.texture-button,.novel-stage .vn-choices .quick-actions button.texture-button:hover{
+ .novel-stage :is(.vn-choices .quick-actions,.street-addresses) button.texture-button,.novel-stage :is(.vn-choices .quick-actions,.street-addresses) button.texture-button:hover{
   flex:0 0 auto;display:flex;flex-flow:row nowrap;position:relative;isolation:isolate;justify-content:flex-start;align-items:center;text-align:left;
   width:933px;max-width:100%;min-height:64px;margin:0;padding:2px 32px;gap:8px;border:0;outline:none;border-radius:0;
   background:none;box-shadow:none;filter:none;text-shadow:none;letter-spacing:0;text-transform:none;scale:1;transform:none;
   font:600 24px/29.064px Novel;color:white;transition:color .15s cubic-bezier(.18,.72,.24,1)
  }
- .novel-stage .vn-choices .quick-actions button.texture-button:is(:hover,:focus-visible){color:black}
+ .novel-stage :is(.vn-choices .quick-actions,.street-addresses) button.texture-button:not(:disabled):is(:hover,:focus-visible){color:black}
  .novel-stage .vn-choices .quick-actions .texture-button .check-tag{border:0;padding:0;margin:0;letter-spacing:0;text-transform:uppercase;white-space:nowrap;font:700 20px/24.22px Novel;color:#56a57f;background:none;transition:color .15s cubic-bezier(.18,.72,.24,1)}
  .novel-stage .vn-choices .quick-actions .texture-button:is(:hover,:focus-visible) .check-tag{color:black}
- .novel-stage .HoverArt{inset:-4px;z-index:-1;width:calc(100% + 8px);height:calc(100% + 8px);opacity:0;transform:scale(.95);transition:opacity .15s cubic-bezier(.18,.72,.24,1),transform .15s cubic-bezier(.18,.72,.24,1)}
- .novel-stage .texture-button:is(:hover,:focus-visible) .HoverArt{opacity:1;transform:scale(1)}
  .novel-stage .vn-free.action-form{position:absolute;inset:268px 0 auto;height:72px;min-height:0;padding:0;margin:0;background:none;filter:none;border:0;box-shadow:none}
  .novel-stage .vn-free.action-form input{position:absolute;left:32px;top:21px;width:869px;height:32px;outline:none;border-radius:0;box-shadow:none;font:600 26px/31.486px Novel;letter-spacing:0}
  .novel-stage .vn-free.action-form input:not(:placeholder-shown){width:717px}
  .novel-stage .vn-free.action-form button.texture-button{position:absolute;inset:11px auto auto 769px;width:152px;height:50px;min-height:0;padding:0;clip-path:none;filter:none;border:none;color:black;text-shadow:none;background:none;font:600 26px/31.486px Novel;letter-spacing:0}
  .novel-stage .vn-dock>.error,.novel-stage .vn-case-done{position:absolute;bottom:calc(100% + 95px);width:100%;background:#0b1816eb;padding:10px;text-align:center}
+ .novel-stage .vn-dock.interaction-dock.street-dock{inset:auto auto 40px 494px;width:933px;max-height:930px;transform:none;z-index:3}
+ .novel-stage .street-dock > :is(.error,.vn-case-done){position:static;margin:0}
+ .novel-stage .street-hub h2{margin:0 0 24px;padding:0 34px;font:700 36px/44px NovelSC}
+ .novel-stage .street-addresses{margin-inline:-4px;max-height:520px}
  .novel-stage .vn-dock:has(.vn-finale){inset:0!important;width:1920px!important;height:1088px!important}
 }
 
@@ -371,3 +372,47 @@ html.still :is(.case-roll,.roll-light,.roll-shade),html.still :is(.case-roll,.ro
 }
 .profile-item-tooltip.visible{opacity:1;transition-duration:.18s}
 @media(prefers-reduced-motion:reduce){.profile-item-tooltip{transition:none}}
+
+/* Street destinations share the dialogue paper highlight and its focus/hover transition. */
+.novel-stage .HoverSource{width:0;height:0}
+.novel-stage .street-addresses .HoverSource{display:block;position:absolute;pointer-events:none}
+.novel-stage .HoverArt{inset:-4px;z-index:-1;width:calc(100% + 8px);height:calc(100% + 8px);opacity:0;transform:scale(.95);transition:opacity .15s cubic-bezier(.18,.72,.24,1),transform .15s cubic-bezier(.18,.72,.24,1)}
+.novel-stage .texture-button:not(:disabled):is(:hover,:focus-visible) .HoverArt{opacity:1;transform:scale(1)}
+
+.novel-stage .street-hub{display:grid;min-height:0;color:white}
+.novel-stage .street-hub h2{position:relative;isolation:isolate;color:white;text-shadow:0 1px 8px #0006}
+.novel-stage .street-heading-art{
+ position:absolute;top:-61px;left:-21px;z-index:-1;width:344px;height:129px;pointer-events:none;
+}
+.novel-stage .street-choice-panel{position:relative}
+.novel-stage .street-choices-art{
+ position:absolute;top:-28px;left:0;width:100%;height:calc(100% + 56px);pointer-events:none;
+}
+.novel-stage .street-addresses{
+ position:relative;isolation:isolate;overflow:auto;scrollbar-width:thin;padding:4px;
+}
+.novel-stage .street-addresses .texture-button + .texture-button::before{
+ content:"";position:absolute;inset:-1px 7.72% auto;height:2px;
+ background:linear-gradient(90deg,transparent,#2f5b4d 34%,#2f5b4d 66%,transparent);
+ pointer-events:none;
+}
+.novel-stage .street-addresses .texture-button:focus-visible{outline:2px solid #56a57f;outline-offset:-3px}
+.novel-stage .street-visited{margin-left:auto;text-align:right;font-size:.72em;line-height:1.1}
+.novel-stage .street-directory{justify-self:start;margin-top:8px;padding:6px 16px;font-size:clamp(16px,1.35vw,23px);text-shadow:0 1px 8px #000}
+@media(max-width:900px){
+ .novel-stage .street-hub h2{margin:0 0 12px;padding:0 12px;font:700 clamp(22px,4vw,32px)/1.2 NovelSC}
+ .novel-stage .street-heading-art{display:none}
+ .novel-stage .street-addresses{max-height:53dvh}
+ .novel-stage .street-addresses .HoverArt{display:block;position:absolute;pointer-events:none}
+ .novel-stage .street-addresses button.texture-button{
+  position:relative;isolation:isolate;justify-content:flex-start;text-align:left;
+  width:100%;min-height:48px;padding:9px 12px;margin:0;border:0;border-radius:0;
+  background:none;filter:none;transform:none;text-shadow:none;letter-spacing:0;
+  font:600 clamp(17px,2.8vw,22px)/1.2 Novel;color:white;
+  transition:color .15s cubic-bezier(.18,.72,.24,1);
+ }
+ .novel-stage .street-addresses button.texture-button:not(:disabled):is(:hover,:focus-visible){color:black}
+}
+@media(prefers-reduced-motion:reduce){
+ .novel-stage .street-addresses :is(.texture-button,.HoverArt){transition:none}
+}

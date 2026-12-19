@@ -1,6 +1,6 @@
 "use client";
 
-import { ConfirmArt, OfficeArt, WonArt, LostArt } from "./novel-art";
+import { ChoicePaper, ConfirmArt, HoverArt, OfficeArt, StreetChoicesArt, WonArt, LostArt } from "./novel-art";
 import Link from "next/link";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
@@ -281,19 +281,28 @@ export function StreetHub({ w, busy, onTravel, onDirectory }: { w: PublicCampaig
   const blocked = busy || !!c.result || c.visits >= c.limit;
   const places = w.locations.filter((l) => l.id !== CASE_HUB_ID);
   return (
-    <div className="street-hub">
-      <div className="eyebrow">Улицы Аркхэма</div>
-      <h3>Куда отправиться?</h3>
-      <p className="small muted">Выход на улицу времени не стоит. Следующий выбранный адрес — новый визит.</p>
-      <div className="suggestions street-addresses">
-        {places.map((l) => (
-          <button key={l.id} disabled={blocked} onClick={() => onTravel(l.id)}>
-            {l.name}{l.visited ? " · уже был" : ""}
-          </button>
-        ))}
+    <section className="street-hub" aria-labelledby="street-destination-title">
+      <h2 id="street-destination-title">
+        <svg className="street-heading-art" viewBox="473 375 344 129" aria-hidden="true">
+          <use href="#speaker-backdrop" />
+        </svg>
+        Куда отправиться?
+      </h2>
+      <div className="street-choice-panel">
+        <StreetChoicesArt />
+        <div className="street-addresses">
+          <HoverArt />
+          {places.map((place) => (
+            <button type="button" className="texture-button" key={place.id} disabled={blocked} onClick={() => onTravel(place.id)}>
+              <ChoicePaper />
+              <span>{place.name}</span>
+              {place.visited && <small className="street-visited">Уже посещено</small>}
+            </button>
+          ))}
+        </div>
       </div>
-      {onDirectory && <button className="btn ghost" disabled={blocked} onClick={onDirectory}>Проверить адрес в справочнике</button>}
-    </div>
+      {onDirectory && <button type="button" className="quiet-button street-directory" disabled={blocked} onClick={onDirectory}>Проверить адрес в справочнике</button>}
+    </section>
   );
 }
 
